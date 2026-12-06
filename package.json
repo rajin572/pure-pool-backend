@@ -1,0 +1,50 @@
+{
+  "name": "pure-pool-backend",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure Pool installation-first field service backend",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "check": "node --check src/server.js && node scripts/check-syntax.js",
+    "test": "node --test tests/*.test.js",
+    "seed:admin": "node scripts/setup.js --admin",
+    "seed:catalog": "node scripts/setup.js --catalog",
+    "format": "prettier --write \"src/**/*.js\" \"scripts/**/*.js\" \"tests/**/*.js\"",
+    "format:check": "prettier --check \"src/**/*.js\" \"scripts/**/*.js\" \"tests/**/*.js\"",
+    "setup": "node scripts/setup.js",
+    "doctor": "node scripts/doctor.js",
+    "predev": "node scripts/setup.js",
+    "prestart": "node scripts/setup.js",
+    "smoke": "node scripts/smoke.js",
+    "postman:examples": "node scripts/postman-examples.js",
+    "doctor:providers": "node scripts/doctor.js --providers"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.5.1",
+    "compression": "^1.7.4",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.9.5",
+    "morgan": "^1.10.0",
+    "multer": "^2.0.2",
+    "nodemailer": "^10.6.0",
+    "openai": "^7.57.0",
+    "socket.io": "^4.8.1",
+    "stripe": "^17.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^11.3.0",
+    "prettier": "^3.10.1"
+  }
+}
