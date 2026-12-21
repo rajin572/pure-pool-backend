@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { stopMongo } from './helpers/mongo.js';
 import {
   User,
   Property,
@@ -330,7 +331,7 @@ test(
       });
     } finally {
       await mongoose.disconnect();
-      await mongo.stop();
+      await stopMongo(mongo);
     }
   },
 );

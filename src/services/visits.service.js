@@ -34,7 +34,8 @@ import { getPolicy } from './shared/policy.js';
 import { waterRanges, evaluateReadings, readingKey } from './shared/water.js';
 import { applyExtraVisitAllowance } from './billing.service.js';
 import { autoIssueRepairBalance } from './sales.service.js';
-import { buildPdf, day } from '../utils/pdf.js';
+import { day } from '../utils/pdf.js';
+import { letterheadPdf, localTime, parties } from './shared/documents.js';
 
 const DONE = ['SUBMITTED', 'COMPLETED'];
 const poolPopulate = {
@@ -428,6 +429,7 @@ export const bulkAssign = async (context) => {
  * Assignment suggestions for the "Assign technician & time" step: availability (shift, leave,
  * working day), daily capacity, current workload and distance to that day's other stops or
  * the technician's base. No zone restriction (designer #2).
+ * `emergency=true` also offers technicians who are off shift, flagged with `outsideShift`.
  */
 export const technicianSuggestions = async (context) => {
   office(context.user);
@@ -450,6 +452,7 @@ export const technicianSuggestions = async (context) => {
   if (!pool) throw new AppError(404, 'Pool not found');
   if (Number.isNaN(when.getTime())) throw new AppError(422, 'Invalid scheduledAt');
   const target = pool.propertyId?.location;
+  const emergency = q.emergency === 'true';
   const profiles = await TechnicianProfile.find({ active: true }).populate(
     'userId',
     'name avatarUrl accountStatus',
@@ -458,6 +461,7 @@ export const technicianSuggestions = async (context) => {
   const rows = [];
   for (const profile of profiles) {
     if (!profile.userId) continue;
+    const outsideShift = !hasShift(profile, when, duration);
     let available = true,
       reason = null,
       count = await Visit.countDocuments({
@@ -467,8 +471,12 @@ export const technicianSuggestions = async (context) => {
         ...(excludeId ? { _id: { $ne: excludeId } } : {}),
       });
     try {
-      if (!hasShift(profile, when, duration)) throw new AppError(409, 'Off or outside shift');
-      count = (await checkCapacity(profile.userId._id, when, excludeId, duration)).count;
+      if (outsideShift && !emergency) throw new AppError(409, 'Off or outside shift');
+      count = (
+        await checkCapacity(profile.userId._id, when, excludeId, duration, null, {
+          ignoreShift: emergency,
+        })
+      ).count;
     } catch (error) {
       if (error.status !== 409) throw error;
       available = false;
@@ -501,6 +509,7 @@ export const technicianSuggestions = async (context) => {
       specialties: profile.specialties,
       available,
       reason,
+      outsideShift,
       load: {
         assigned: count,
         capacity: profile.dailyCapacity,
@@ -512,6 +521,7 @@ export const technicianSuggestions = async (context) => {
   rows.sort(
     (a, b) =>
       Number(b.available) - Number(a.available) ||
+      Number(a.outsideShift) - Number(b.outsideShift) ||
       (a.distanceKm ?? 1e6) - (b.distanceKm ?? 1e6) ||
       a.load.assigned - b.load.assigned,
   );
@@ -1228,55 +1238,54 @@ export const reportPdf = async (context) => {
   } else if (!isOffice(context.user)) throw new AppError(403, 'Forbidden');
   const [view, pool] = await Promise.all([
     customerReportDetail(r),
-    Pool.findById(r.poolId).select('name'),
+    Pool.findById(r.poolId).select('customerId'),
   ]);
-  const blocks = [
-    { type: 'title', text: 'Service report' },
-    { text: 'Pure Pool Madrid' },
-    {
-      text: `Pool: ${pool?.name || '-'} · Technician: ${view.technician?.name || '-'} · Approved: ${day(r.approvedAt)}`,
-    },
-    {
-      text: `Arrived: ${view.arrivedAt ? view.arrivedAt.toISOString().slice(11, 16) : '-'} · Departed: ${view.departedAt ? view.departedAt.toISOString().slice(11, 16) : '-'} (UTC) · Duration: ${view.durationMinutes ?? '-'} min`,
-    },
-    { type: 'heading', text: 'Water readings' },
-    ...(view.waterReadings?.length
-      ? view.waterReadings.map((w) => ({
-          type: 'row',
-          left: w.name,
-          right: `${w.value} ${w.unit || ''}`.trim(),
-        }))
-      : [{ text: 'No readings recorded.' }]),
-    { type: 'heading', text: 'Tasks' },
-    ...(view.checklist?.length
-      ? view.checklist.map((t) => ({ text: `${t.done ? '[x]' : '[ ]'} ${t.task}` }))
-      : [{ text: 'No tasks recorded.' }]),
-    { type: 'heading', text: 'Chemicals' },
-    ...(view.chemicals?.length
-      ? view.chemicals.flatMap((c) => [
-          { type: 'row', left: c.name, right: `${c.quantity} ${c.unit || ''}`.trim() },
-          { text: `   ${c.description}` },
-        ])
-      : [{ text: 'No chemicals added.' }]),
-    ...(view.parts?.length
-      ? [
-          { type: 'heading', text: 'Parts' },
-          ...view.parts.map((p) => ({
-            type: 'row',
-            left: p.name,
-            right: `${p.quantity} ${p.unit || ''}`.trim(),
-          })),
-        ]
-      : []),
-    ...(view.customerNotes
-      ? [{ type: 'heading', text: 'Notes' }, { text: view.customerNotes }]
-      : []),
-    ...(r.recommendation
-      ? [{ type: 'heading', text: 'Recommendation' }, { text: r.recommendation }]
-      : []),
+  const clock = (value) => localTime(value, { timeStyle: 'short' });
+  const list = (heading, rows, empty) => [
+    { type: 'heading', text: heading },
+    ...(rows?.length ? rows : [{ text: empty }]),
   ];
+  const line = (x, value) => ({
+    type: 'row',
+    left: x.name,
+    right: `${value} ${x.unit || ''}`.trim(),
+  });
   return {
-    file: buildPdf(blocks, { title: 'Service report' }),
+    file: await letterheadPdf({ title: 'Informe de servicio' }, async (company) => [
+      { type: 'title', text: 'Informe de servicio' },
+      {
+        type: 'subtitle',
+        text: `Fecha: ${day(view.arrivedAt || r.createdAt)} | Técnico: ${view.technician?.name || '—'} | Llegada: ${clock(view.arrivedAt)} | Salida: ${clock(view.departedAt)} | Duración: ${view.durationMinutes ?? '—'} min`,
+      },
+      await parties(company, { customerId: pool?.customerId, poolId: r.poolId }),
+      ...list(
+        'Lecturas del agua',
+        view.waterReadings?.map((w) => line(w, w.value)),
+        'Sin lecturas registradas.',
+      ),
+      ...list(
+        'Tareas',
+        view.checklist?.map((t) => ({ text: `${t.done ? '[x]' : '[  ]'} ${t.task}` })),
+        'Sin tareas registradas.',
+      ),
+      ...list(
+        'Productos químicos',
+        view.chemicals?.flatMap((c) => [line(c, c.quantity), { text: `   ${c.description}` }]),
+        'No se añadieron productos.',
+      ),
+      ...(view.parts?.length
+        ? list(
+            'Piezas',
+            view.parts.map((p) => line(p, p.quantity)),
+          )
+        : []),
+      ...(view.customerNotes
+        ? [{ type: 'heading', text: 'Notas' }, { text: view.customerNotes }]
+        : []),
+      ...(r.recommendation
+        ? [{ type: 'heading', text: 'Recomendación' }, { text: r.recommendation }]
+        : []),
+    ]),
     filename: `service-report-${r.id}.pdf`,
   };
 };

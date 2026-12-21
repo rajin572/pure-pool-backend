@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { stopMongo } from './helpers/mongo.js';
 
 process.env.NODE_ENV = 'test';
 process.env.REFRESH_TOKEN_DAYS = '14';
@@ -12,6 +13,8 @@ process.env.JWT_ACCESS_SECRET = 'c'.repeat(48);
 process.env.JWT_REFRESH_SECRET = 'd'.repeat(48);
 // Empty (not deleted) so dotenv cannot load the real SMTP server from .env: tests never send email.
 process.env.SMTP_HOST = '';
+// Same reason: with a default password in .env, new technicians would not get the setup code tested here.
+process.env.TECHNICIAN_DEFAULT_PASSWORD = '';
 const { app } = await import('../src/app.js');
 const M = await import('../src/models/index.js');
 const { hash } = await import('../src/utils/crypto.js');
@@ -239,9 +242,28 @@ test(
           const customerQuote = await call(`/quotes/${installQuoteId}`, customerToken);
           assert.equal(customerQuote.status, 200);
           assert.equal('officeNote' in customerQuote.data, false);
+          // The customer sees the terms, never the internal sign-up text, and must accept them.
+          assert.equal('message' in customerQuote.data, false);
+          assert.equal(customerQuote.data.terms.clauses.length, 9);
+          const quoteFile = await call(
+            `/quotes/${installQuoteId}/pdf`,
+            customerToken,
+            undefined,
+            'GET',
+            true,
+          );
+          assert.match(Buffer.from(await quoteFile.arrayBuffer()).toString('latin1'), /Count 2 /);
+          const refused = await call(`/quotes/${installQuoteId}/respond`, customerToken, {
+            accept: true,
+            termsAccepted: false,
+          });
+          assert.equal(refused.status, 422);
           const accepted = await call(`/quotes/${installQuoteId}/respond`, customerToken, {
             accept: true,
+            termsAccepted: true,
           });
+          const agreed = (await M.Quote.findById(installQuoteId)).acceptedSnapshot;
+          assert.equal(agreed.terms.version, customerQuote.data.terms.version);
           assert.equal(accepted.data.nextStep, 'SIGN_CONTRACT');
           contractId = accepted.data.contractId;
           const contract = await M.Contract.findById(contractId);
@@ -641,6 +663,53 @@ test(
       });
 
       await t.test(
+        'an emergency may go to a technician who is off shift, not on leave',
+        async () => {
+          const tech = await M.User.findById((await M.Pool.findById(poolId)).primaryTechnicianId);
+          const night = nextWeekday(3, '23:00').toISOString();
+          const query = `/visits/technician-suggestions?poolId=${poolId}&scheduledAt=${night}`;
+          const normal = await call(query, admin);
+          assert.equal(
+            normal.data.some((r) => r.available),
+            false,
+          );
+          const urgent = await call(`${query}&emergency=true`, admin);
+          const row = urgent.data.find((r) => String(r.technicianId) === tech.id);
+          assert.equal(row.available, true);
+          assert.equal(row.outsideShift, true);
+
+          const report = async () =>
+            (
+              await call('/incidents', tech, {
+                poolId,
+                severity: 'CRITICAL',
+                type: 'Leak',
+                description: 'Burst pipe',
+              })
+            ).data._id;
+          const send = (id) =>
+            call(`/incidents/${id}/dispatch`, admin, { technicianId: tech.id, scheduledAt: night });
+          await M.TechnicianProfile.updateOne(
+            { userId: tech.id },
+            { $push: { leaves: { from: nextWeekday(3, '00:00'), to: nextWeekday(3, '23:30') } } },
+          );
+          const incident = await report();
+          assert.equal((await send(incident)).status, 409);
+          await M.TechnicianProfile.updateOne({ userId: tech.id }, { $set: { leaves: [] } });
+          assert.equal((await send(incident)).status, 200);
+          assert.equal((await send(await report())).status, 409, 'overlapping job still blocks');
+          // Ordinary jobs keep the working-hours rule.
+          const ordinary = await call('/visits', admin, {
+            poolId,
+            type: 'EXTRA',
+            scheduledAt: nextWeekday(4, '23:00').toISOString(),
+            technicianId: tech.id,
+          });
+          assert.equal(ordinary.status, 409);
+        },
+      );
+
+      await t.test(
         'back office lists: customers, invoices summary, schedule board, contracts',
         async () => {
           const customers = await call('/customers', admin);
@@ -785,6 +854,25 @@ test(
         },
       );
 
+      await t.test('a server default password replaces the setup code', async () => {
+        process.env.TECHNICIAN_DEFAULT_PASSWORD = 'Default-pass-2026';
+        try {
+          const created = await call('/technicians', admin, {
+            name: 'Default Password',
+            email: 'default@flow.test',
+          });
+          assert.equal(created.data.invited, false);
+          assert.equal('setupToken' in created.data, false);
+          const login = { email: 'default@flow.test', password: 'Default-pass-2026' };
+          assert.equal((await call('/auth/login', null, login)).status, 200);
+          const { user, profile } = created.data;
+          await M.TechnicianProfile.deleteOne({ _id: profile._id });
+          await M.User.deleteOne({ _id: user.id });
+        } finally {
+          process.env.TECHNICIAN_DEFAULT_PASSWORD = '';
+        }
+      });
+
       await t.test('technician invite, availability and removal', async () => {
         const created = await call('/technicians', admin, {
           name: 'Miguel Santos',
@@ -913,7 +1001,7 @@ test(
     } finally {
       if (server) await new Promise((resolve) => server.close(resolve));
       await mongoose.disconnect();
-      await mongo.stop();
+      await stopMongo(mongo);
     }
   },
 );

@@ -21,7 +21,8 @@ import { getPolicy } from './shared/policy.js';
 import { nextNumber } from './shared/sequence.js';
 import { deliverMail } from './providers/mail.js';
 import { queryPage } from '../utils/pagination.js';
-import { buildPdf, eur, day } from '../utils/pdf.js';
+import { printAmount, eur, day } from '../utils/pdf.js';
+import { itemsTable, letterheadPdf, localTime, parties, totals } from './shared/documents.js';
 
 const DAY = 86400000;
 const WHAT_FOR = {
@@ -390,41 +391,58 @@ async function failStripe(intent) {
   }
 }
 
+const PAYMENT_METHOD = { STRIPE: 'Tarjeta', MANUAL: 'Registrado por la oficina' };
+
 export const invoicePdf = async (context) => {
   const inv = await getInvoice(context);
   if (context.user.role === 'CUSTOMER' && inv.status === 'DRAFT')
     throw new AppError(404, 'Invoice not found');
-  await inv.populate([
-    { path: 'customerId', select: 'name email' },
-    { path: 'poolId', select: 'name' },
-  ]);
-  const view = invoiceView(inv);
-  const blocks = [
-    { type: 'title', text: `Invoice ${inv.number}` },
-    { text: 'Pure Pool Madrid' },
-    { text: `Bill to: ${inv.customerId?.name || ''} (${inv.customerId?.email || ''})` },
-    {
-      text: `Pool: ${inv.poolId?.name || '—'} · Issued: ${day(inv.issuedAt)} · Due: ${day(inv.dueAt)} · Status: ${view.displayStatus}`,
-    },
-    { type: 'heading', text: 'Items' },
-    ...inv.lineItems.flatMap((l) => [
-      {
-        type: 'row',
-        left: `${l.description} x${l.quantity} @ ${eur(l.unitPrice, inv.currency)}`,
-        right: eur(l.total, inv.currency),
-      },
-      ...(l.details ? [{ text: `   ${l.details}` }] : []),
-    ]),
-    { type: 'spacer' },
-    { type: 'row', left: 'Subtotal', right: eur(inv.subtotal, inv.currency) },
-    { type: 'row', left: 'VAT (IVA)', right: eur(inv.taxAmount, inv.currency) },
-    { type: 'row', left: 'Total', right: eur(inv.total, inv.currency), bold: true },
-    ...(inv.notes && isOffice(context.user)
-      ? [{ type: 'heading', text: 'Notes' }, { text: inv.notes }]
-      : []),
-  ];
+  const payments = await Payment.find({ invoiceId: inv._id, status: 'SUCCEEDED' }).sort(
+    'receivedAt',
+  );
+  // Invoices store the VAT amount, not the rate.
+  const taxRate = inv.subtotal ? Math.round((inv.taxAmount / inv.subtotal) * 1000) / 10 : 0;
+  const due = inv.status === 'PAID' ? 0 : inv.total - (inv.paidAmount || 0);
   return {
-    file: buildPdf(blocks, { title: `Invoice ${inv.number}` }),
+    file: await letterheadPdf(
+      { title: `Factura ${inv.number}`, reference: inv.number },
+      async (company) => [
+        { type: 'title', text: `Factura ${inv.number}` },
+        {
+          type: 'subtitle',
+          text: `Fecha: ${day(inv.issuedAt)} | Vencimiento: ${day(inv.dueAt)}${{ DRAFT: ' | Borrador', VOID: ' | ANULADA' }[inv.status] || ''}`,
+        },
+        await parties(company, inv),
+        itemsTable(inv.lineItems, { currency: inv.currency, taxRate }),
+        totals(
+          inv,
+          inv.status === 'VOID'
+            ? []
+            : [{ label: 'Pendiente', value: printAmount(due, inv.currency) }],
+        ),
+        ...(payments.length
+          ? [
+              { type: 'heading', text: 'Cobros registrados' },
+              {
+                type: 'table',
+                columns: [
+                  { label: 'Fecha', width: 225 },
+                  { label: 'Método', width: 190 },
+                  { label: 'Importe', width: 100, align: 'right' },
+                ],
+                rows: payments.map((p) => [
+                  localTime(p.receivedAt),
+                  PAYMENT_METHOD[p.provider],
+                  printAmount(p.amount, inv.currency),
+                ]),
+              },
+            ]
+          : []),
+        ...(inv.notes && isOffice(context.user)
+          ? [{ type: 'heading', text: 'Notas' }, { text: inv.notes }]
+          : []),
+      ],
+    ),
     filename: `${inv.number}.pdf`,
   };
 };

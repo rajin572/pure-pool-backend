@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import Stripe from 'stripe';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
+import { stopMongo } from './helpers/mongo.js';
 
 process.env.NODE_ENV = 'test';
 process.env.SMTP_HOST = ''; // never send real email from tests (dotenv does not override it)
@@ -1171,6 +1172,6 @@ test('MongoDB and HTTP regression suite', { timeout: 240000 }, async (t) => {
   } finally {
     if (server) await new Promise((resolve) => server.close(resolve));
     await mongoose.disconnect();
-    await mongo.stop();
+    await stopMongo(mongo);
   }
 });

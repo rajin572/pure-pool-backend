@@ -244,7 +244,9 @@ export const assignRequest = async (context) => {
   let technicianId = context.body.technicianId;
   if (technicianId) {
     try {
-      await assignVisit(visit, technicianId, 'MANUAL');
+      await assignVisit(visit, technicianId, 'MANUAL', {
+        ignoreShift: visit.urgency === 'EMERGENCY',
+      });
     } catch (err) {
       await Visit.deleteOne({ _id: visit.id });
       throw err;
@@ -525,7 +527,7 @@ export const dispatchIncident = async (context) => {
     lastStatusAt: new Date(),
   });
   try {
-    await assignVisit(visit, context.body.technicianId, 'MANUAL');
+    await assignVisit(visit, context.body.technicianId, 'MANUAL', { ignoreShift: true });
   } catch (error) {
     await Visit.deleteOne({ _id: visit._id });
     throw error;

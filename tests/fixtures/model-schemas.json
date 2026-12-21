@@ -2131,6 +2131,13 @@
       "sentAt": {
         "typeName": "Date"
       },
+      "termsVersion": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": false
+      },
       "viewedAt": {
         "typeName": "Date"
       },

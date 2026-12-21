@@ -24,6 +24,7 @@ import { pick } from '../utils/object.js';
 import { queryPage } from '../utils/pagination.js';
 import { getPolicy } from './shared/policy.js';
 import { deliverMail } from './providers/mail.js';
+import { AUTO_QUOTE_MESSAGE } from './shared/documents.js';
 import { env } from '../config/env.js';
 import { nextNumber } from './shared/sequence.js';
 import { customerAddressCorrection } from './pools.service.js';
@@ -303,7 +304,11 @@ export const deleteCustomer = async (context) => {
   // Stop everything that would still touch the customer.
   await Schedule.updateMany({ poolId: { $in: poolIds }, active: true }, { active: false });
   await Visit.updateMany(
-    { customerId: customer._id, status: { $in: ['SCHEDULED', 'ASSIGNED'] }, scheduledAt: { $gt: now } },
+    {
+      customerId: customer._id,
+      status: { $in: ['SCHEDULED', 'ASSIGNED'] },
+      scheduledAt: { $gt: now },
+    },
     { status: 'CANCELLED' },
   );
   await ServiceRequest.updateMany(
@@ -366,14 +371,7 @@ export const deleteCustomer = async (context) => {
       $inc: { tokenVersion: 1 },
     },
   );
-  await audit(
-    context.user,
-    'CUSTOMER_DELETED',
-    'User',
-    customer._id,
-    {},
-    { deletedAt: now },
-  );
+  await audit(context.user, 'CUSTOMER_DELETED', 'User', customer._id, {}, { deletedAt: now });
   return { data: { id: customer.id, deletedAt: now } };
 };
 
@@ -474,7 +472,7 @@ export const reviewSignup = async (context) => {
         category: 'INSTALLATION',
         title: `Installation and first-year maintenance — ${pool.name}`,
         status: 'TO_PRICE',
-        message: 'Created automatically when the sign-up was approved.',
+        message: AUTO_QUOTE_MESSAGE,
       });
       createdQuotes.push(q.id);
     }

@@ -71,6 +71,16 @@ export const POLICY_DEFAULTS = {
   quoteDefaults: { validDays: 14, taxRate: 21, minTechnicianPhotos: 2 },
   invoiceDefaults: { dueDays: 14, taxRate: 21 },
   contractDefaults: { renewalReminderDays: 30, endingSoonDays: 60 },
+  // Issuer block on every PDF (from the client's own documents, 21 December 2026). The tax ID on
+  // those examples is not a valid NIF, so it stays empty (and is left out) until the office sets it.
+  companyProfile: {
+    name: 'PUREPOOL',
+    taxId: '',
+    address: 'Plaça Espanya, 1, 03801 Alcoi, Alicante',
+    email: 'info@purepool.es',
+    phone: '645 261 272',
+    website: 'www.purepool.es',
+  },
 };
 
 const money = z.number().finite().nonnegative();
@@ -156,6 +166,16 @@ const VALIDATORS = {
       endingSoonDays: z.number().int().min(1).max(365).optional(),
     })
     .strict(),
+  companyProfile: z
+    .object({
+      name: z.string().trim().min(1).max(120).optional(),
+      taxId: z.string().trim().max(20).optional(),
+      address: z.string().trim().max(200).optional(),
+      email: z.union([z.literal(''), z.string().trim().email().max(120)]).optional(),
+      phone: z.string().trim().max(40).optional(),
+      website: z.string().trim().max(120).optional(),
+    })
+    .strict(),
 };
 
 export const COMMERCIAL_POLICY_KEYS = [
@@ -163,6 +183,7 @@ export const COMMERCIAL_POLICY_KEYS = [
   'complimentaryExtraVisitPolicy',
   'chemicalAllowancePolicy',
   'commercialPoolCorrectionPolicy',
+  'companyProfile',
 ];
 
 export function validatePolicyValue(key, value) {

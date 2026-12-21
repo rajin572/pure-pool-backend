@@ -20,7 +20,15 @@ import { audit, notify, notifyOffice } from './shared/activity.js';
 import { getPolicy } from './shared/policy.js';
 import { nextNumber } from './shared/sequence.js';
 import { deliverMail } from './providers/mail.js';
-import { buildPdf, eur, day } from '../utils/pdf.js';
+import { printAmount, eur, day } from '../utils/pdf.js';
+import {
+  AUTO_QUOTE_MESSAGE,
+  itemsTable,
+  letterheadPdf,
+  parties,
+  totals,
+} from './shared/documents.js';
+import { SERVICE_TERMS, SERVICE_TERMS_VERSION, serviceTermsPage } from './shared/service-terms.js';
 import { assignVisit } from './scheduling.service.js';
 
 const DAY = 86400000;
@@ -32,6 +40,7 @@ const customerQuote = (q) => {
   delete o.officeNote;
   delete o.acceptanceIp;
   delete o.acceptanceUserAgent;
+  if (o.message === AUTO_QUOTE_MESSAGE) delete o.message;
   return o;
 };
 
@@ -120,7 +129,9 @@ export const quoteDetails = async (context) => {
       area: profile?.area,
     };
   }
-  return { data: { ...quoteView(q, context.user), technician } };
+  // Only quotes sent with the terms ask the customer to accept them.
+  const terms = q.termsVersion ? { version: q.termsVersion, clauses: SERVICE_TERMS } : null;
+  return { data: { ...quoteView(q, context.user), technician, terms } };
 };
 
 // Technician "Request a quote" (or office creating any quote). Prices are set by the office.
@@ -271,6 +282,7 @@ export const sendQuote = async (context) => {
   if (new Date(q.validUntil) <= new Date()) throw new AppError(409, 'Quote expired');
   q.status = 'SENT';
   q.sentAt = new Date();
+  q.termsVersion = SERVICE_TERMS_VERSION;
   q.viewedAt = undefined; // a resent version has not been seen yet
   await q.save();
   if (q.kind === 'INSTALLATION')
@@ -557,6 +569,9 @@ export const respondQuote = async (context) => {
     throw new AppError(409, 'Quote expired');
   }
   const accept = context.body.accept === true;
+  // `termsAccepted` is optional: customer app builds from before 21 December 2026 do not send it.
+  if (accept && q.status === 'SENT' && q.termsVersion && context.body.termsAccepted === false)
+    throw new AppError(422, 'Accept the terms and conditions first');
   if (q.status === 'SENT') {
     q.status = accept ? 'ACCEPTED' : 'DECLINED';
     q.acceptedBy = accept ? context.user.id : undefined;
@@ -577,6 +592,9 @@ export const respondQuote = async (context) => {
         currency: q.currency,
         validUntil: q.validUntil,
         acceptedAt: q.acceptedAt,
+        ...(q.termsVersion && context.body.termsAccepted
+          ? { terms: { version: q.termsVersion, acceptedAt: q.acceptedAt } }
+          : {}),
       };
     }
     const changed = await Quote.updateOne(
@@ -1113,68 +1131,90 @@ export const quotePdf = async (context) => {
   const q = await getQuote(context);
   if (context.user.role === 'CUSTOMER' && ['TO_PRICE', 'DRAFT'].includes(q.status))
     throw new AppError(404, 'Quote not found');
-  await q.populate([
-    { path: 'customerId', select: 'name email' },
-    { path: 'poolId', select: 'name' },
-  ]);
-  const blocks = [
-    { type: 'title', text: `Quote ${q.number || q.id}` },
-    { text: `Pure Pool · ${q.title || q.kind}` },
-    { text: `Customer: ${q.customerId?.name || ''} · Pool: ${q.poolId?.name || ''}` },
-    { text: `Sent: ${day(q.sentAt)} · Valid until: ${day(q.validUntil)} · Status: ${q.status}` },
-    { type: 'heading', text: 'Quote breakdown' },
-    ...q.items.flatMap((i) => [
-      { type: 'row', left: `${i.description} x${i.quantity}`, right: eur(i.total, q.currency) },
-      ...(i.details ? [{ text: `   ${i.details}` }] : []),
-    ]),
-    { type: 'spacer' },
-    { type: 'row', left: 'Subtotal', right: eur(q.subtotal, q.currency) },
-    { type: 'row', left: `VAT ${q.taxRate}%`, right: eur(q.taxAmount, q.currency) },
-    { type: 'row', left: 'Total', right: eur(q.total, q.currency), bold: true },
-    ...(q.customerNote
-      ? [{ type: 'heading', text: 'Notes from technician' }, { text: q.customerNote }]
-      : []),
-    ...(q.message ? [{ type: 'heading', text: 'Message' }, { text: q.message }] : []),
-  ];
+  const plan = q.planId ? await Plan.findById(q.planId).select('name visitsPerYear') : null;
+  const reference = q.number || q.id;
+  const notes = [q.message, q.customerNote].filter((x) => x && x !== AUTO_QUOTE_MESSAGE);
   return {
-    file: buildPdf(blocks, { title: `Quote ${q.number || q.id}` }),
-    filename: `${q.number || q.id}.pdf`,
+    file: await letterheadPdf({ title: `Presupuesto ${reference}`, reference }, async (company) => [
+      { type: 'title', text: `Presupuesto ${reference}` },
+      {
+        type: 'subtitle',
+        text: `Fecha: ${day(q.sentAt || q.createdAt)} | Válido hasta: ${day(q.validUntil)}`,
+      },
+      await parties(company, q),
+      itemsTable(q.items, q),
+      totals(q),
+      ...(notes.length
+        ? [
+            { type: 'heading', text: 'Condiciones / observaciones' },
+            ...notes.map((text) => ({ text })),
+          ]
+        : []),
+      // A quote sent before the terms existed must not show conditions its customer never received.
+      ...(q.termsVersion || !q.sentAt ? serviceTermsPage(plan) : []),
+    ]),
+    filename: `${reference}.pdf`,
   };
+};
+
+const CONTRACT_STATUS = {
+  DRAFT: 'Borrador',
+  AWAITING_SIGNATURE: 'Pendiente de firma',
+  SIGNED: 'Firmado, pendiente de pago',
+  ACTIVE: 'Activo',
+  EXPIRED: 'Vencido',
+  CANCELLED: 'Cancelado',
 };
 
 export const contractPdf = async (context) => {
   const c = await getContract(context);
-  await c.populate([
-    { path: 'customerId', select: 'name email' },
-    { path: 'poolId', select: 'name' },
-    { path: 'planId' },
-  ]);
+  await c.populate('planId');
   const plan = c.planId;
-  const blocks = [
-    { type: 'title', text: `Contract ${c.number || c.id}` },
-    { text: `Customer: ${c.customerId?.name || ''} · Pool: ${c.poolId?.name || ''}` },
-    {
-      text: `Plan: ${plan?.name || '—'} · Value: ${eur(c.lockedPrice, c.currency)} · Visits/year: ${c.visitsIncluded ?? plan?.visitsPerYear ?? '—'}`,
-    },
-    { text: `Start: ${day(c.startsAt)} · End: ${day(c.endsAt)} · Status: ${c.status}` },
-    { type: 'heading', text: "What's included" },
-    ...(plan?.inclusions || []).map((x) => ({ text: `• ${x}` })),
-    ...(c.kind === 'INSTALLATION'
-      ? [
-          {
-            text: 'Installation is included. The 12-month maintenance period starts on the installation completion date.',
-          },
-        ]
-      : []),
-    { type: 'heading', text: 'Signature' },
-    {
-      text: c.signedAt
-        ? `Signed by ${c.signerName}${c.signerTitle ? ` (${c.signerTitle})` : ''} on ${day(c.signedAt)}`
-        : 'Not signed yet',
-    },
-  ];
+  const reference = c.number || c.id;
   return {
-    file: buildPdf(blocks, { title: `Contract ${c.number || c.id}` }),
-    filename: `${c.number || c.id}.pdf`,
+    file: await letterheadPdf({ title: `Contrato ${reference}`, reference }, async (company) => [
+      { type: 'title', text: `Contrato ${reference}` },
+      {
+        type: 'subtitle',
+        text: `Inicio: ${day(c.startsAt)} | Fin: ${day(c.endsAt)} | Estado: ${CONTRACT_STATUS[c.status]}`,
+      },
+      await parties(company, { ...c.toObject(), fallbackName: c.signerName }),
+      {
+        type: 'table',
+        columns: [
+          { label: 'Plan', width: 255 },
+          { label: 'Visitas al año', width: 110, align: 'right' },
+          { label: 'Importe (IVA incluido)', width: 150, align: 'right' },
+        ],
+        rows: [
+          [
+            plan?.name || '—',
+            String(c.visitsIncluded ?? plan?.visitsPerYear ?? '—'),
+            printAmount(c.lockedPrice, c.currency),
+          ],
+        ],
+      },
+      ...(plan?.inclusions?.length
+        ? [
+            { type: 'heading', text: 'Servicios incluidos' },
+            ...plan.inclusions.map((x) => ({ text: `• ${x}` })),
+          ]
+        : []),
+      ...(c.kind === 'INSTALLATION'
+        ? [
+            { type: 'spacer', height: 6 },
+            {
+              text: 'La instalación está incluida. El periodo de mantenimiento de 12 meses comienza en la fecha de finalización de la instalación.',
+            },
+          ]
+        : []),
+      { type: 'heading', text: 'Firma' },
+      {
+        text: c.signedAt
+          ? `Firmado por ${c.signerName}${c.signerTitle ? ` (${c.signerTitle})` : ''} el ${day(c.signedAt)}`
+          : 'Pendiente de firma',
+      },
+    ]),
+    filename: `${reference}.pdf`,
   };
 };

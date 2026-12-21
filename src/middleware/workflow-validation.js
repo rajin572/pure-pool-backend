@@ -226,6 +226,7 @@ const shapes = {
   },
   respondQuote: {
     accept: z.boolean(),
+    termsAccepted: z.boolean().optional(),
     reason: z
       .enum(['TOO_EXPENSIVE', 'ANOTHER_QUOTE', 'NOT_NEEDED_NOW', 'DISCUSS_FIRST', 'OTHER'])
       .optional(),

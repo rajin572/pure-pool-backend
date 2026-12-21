@@ -19,6 +19,7 @@ import { pick } from '../utils/object.js';
 import { list } from './shared/list.js';
 import { audit, notify, notifyOffice } from './shared/activity.js';
 import { getPolicy } from './shared/policy.js';
+import { SERVICE_TERMS_VERSION } from './shared/service-terms.js';
 import { waterRanges, evaluateReadings, readingKey } from './shared/water.js';
 import { queryPage } from '../utils/pagination.js';
 import { sumLines } from '../utils/money.js';
@@ -469,6 +470,7 @@ export const reviewCorrection = async (context) => {
         validUntil: new Date(Date.now() + (a.validForDays || validDays) * 86400000),
         status: 'SENT',
         sentAt: new Date(),
+        termsVersion: SERVICE_TERMS_VERSION,
         message: c.changes
           .map((x) => `${x.field}: ${x.oldValue ?? '—'} → ${x.newValue}`)
           .join('; '),

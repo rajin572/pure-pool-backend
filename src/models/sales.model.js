@@ -61,6 +61,8 @@ export const Quote = create(
     proposedStartAt: Date,
     preferredStartTime: String,
     sentAt: Date,
+    // Set when the quote is sent: the version of the service terms its PDF carries.
+    termsVersion: str(),
     viewedAt: Date,
     acceptedAt: Date,
     declinedAt: Date,

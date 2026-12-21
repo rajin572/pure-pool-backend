@@ -12,12 +12,17 @@ import {
 const madridDay = (date) =>
   new Intl.DateTimeFormat('en-US', { timeZone: env.timezone, weekday: 'short' }).format(date);
 const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// Not employed, marked unavailable by the office, or on leave: never bookable, not even for an emergency.
+const isAway = (profile, when, until) =>
+  !profile.active ||
+  profile.unavailable ||
+  profile.leaves.some((l) => new Date(l.from) < until && new Date(l.to) >= when);
 export function hasShift(profile, when, durationMinutes = 60) {
   if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) return false;
   const until = new Date(when.getTime() + durationMinutes * 60000);
   if (localDateISO(when, env.timezone) !== localDateISO(until, env.timezone)) return false;
   const wd = days.indexOf(madridDay(when));
-  if (!profile.workingDays.includes(wd) || profile.unavailable || !profile.active) return false;
+  if (!profile.workingDays.includes(wd) || isAway(profile, when, until)) return false;
   const local = new Intl.DateTimeFormat('en-GB', {
     timeZone: env.timezone,
     hour: '2-digit',
@@ -30,18 +35,17 @@ export function hasShift(profile, when, durationMinutes = 60) {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(until);
-  return (
-    local >= profile.shiftStart &&
-    finish <= profile.shiftEnd &&
-    !profile.leaves.some((l) => new Date(l.from) < until && new Date(l.to) >= when)
-  );
+  return local >= profile.shiftStart && finish <= profile.shiftEnd;
 }
+// `ignoreShift` is for emergencies: the office may send someone at night, on a day off or on a
+// holiday. Leave, overlapping visits and the daily capacity still count.
 export async function checkCapacity(
   technicianId,
   when,
   excludeId,
   durationMinutes = 60,
   session = null,
+  { ignoreShift = false } = {},
 ) {
   if (
     !(await User.exists({
@@ -52,8 +56,18 @@ export async function checkCapacity(
   )
     throw new AppError(409, 'Approved technician required');
   const p = await TechnicianProfile.findOne({ userId: technicianId }).session(session);
-  if (!p || !hasShift(p, when, durationMinutes))
-    throw new AppError(409, 'Technician unavailable or outside shift');
+  const free =
+    p &&
+    (ignoreShift
+      ? !isAway(p, when, new Date(when.getTime() + durationMinutes * 60000))
+      : hasShift(p, when, durationMinutes));
+  if (!free)
+    throw new AppError(
+      409,
+      ignoreShift
+        ? 'Technician is on leave or unavailable'
+        : 'Technician unavailable or outside shift',
+    );
   const { start, end } = localDayBounds(when, env.timezone);
   const q = {
     technicianId,
@@ -76,7 +90,7 @@ export async function checkCapacity(
   if (n >= p.dailyCapacity) throw new AppError(409, 'Technician daily capacity reached');
   return { profile: p, count: n };
 }
-export async function assignVisit(visit, techId, source = 'MANUAL') {
+export async function assignVisit(visit, techId, source = 'MANUAL', { ignoreShift = false } = {}) {
   let assigned;
   await mongoose.connection.transaction(async (session) => {
     // Serialize assignment decisions per technician so concurrent jobs cannot exceed capacity.
@@ -96,6 +110,7 @@ export async function assignVisit(visit, techId, source = 'MANUAL') {
       assigned.id,
       assigned.plannedDurationMinutes,
       session,
+      { ignoreShift },
     );
     assigned.technicianId = techId;
     assigned.assignmentSource = source;
