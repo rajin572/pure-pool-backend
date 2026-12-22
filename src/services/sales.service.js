@@ -1204,7 +1204,8 @@ export const contractPdf = async (context) => {
         ? [
             { type: 'spacer', height: 6 },
             {
-              text: 'La instalación está incluida. El periodo de mantenimiento de 12 meses comienza en la fecha de finalización de la instalación.',
+              // Client, 21 Dec 2026: the 12 months run from the contract date (activation.service.js).
+              text: 'La instalación está incluida. El periodo de mantenimiento de 12 meses comienza en la fecha de inicio del contrato.',
             },
           ]
         : []),
