@@ -211,7 +211,7 @@ export function buildPdf(blocks, { title = 'Document', reference = '', website =
           } else if (block.type === 'spacer') y -= block.height || 10;
           else {
             paragraph(x, 249, 9, 11.5, block.text, { bold: block.bold });
-            y -= 3;
+            if (!block.tight) y -= 3;
           }
         }
         lowest = Math.min(lowest, y);

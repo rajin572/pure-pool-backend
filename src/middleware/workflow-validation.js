@@ -18,6 +18,8 @@ const items = z
         details: z.string().max(500).optional(),
         quantity: positive,
         unitPrice: money,
+        discountPercent: z.number().min(0).max(100).optional(),
+        catalogItemId: id.optional(),
       })
       .strict(),
   )
@@ -147,6 +149,7 @@ const catalogItem = {
   sku: z.string().max(80).optional(),
   unit: z.string().max(20).optional(),
   unitPrice: money.optional(),
+  costPrice: money.optional(),
   defaultQuantity: money.optional(),
   minValue: z.number().finite().optional(),
   goodFrom: z.number().finite().optional(),
@@ -166,6 +169,20 @@ const plan = {
   inclusions: z.array(text.max(200)).max(50).optional(),
   taxRate: z.number().min(0).max(100).optional(),
   active: z.boolean().optional(),
+  tagline: z.string().max(120).optional(),
+  visitCalendar: z
+    .array(z.object({ period: text.max(60), visits: z.number().int().min(0).max(366) }).strict())
+    .max(12)
+    .optional(),
+  extraClauses: z
+    .array(z.object({ title: text.max(120), text: text.max(3000) }).strict())
+    .max(10)
+    .optional(),
+  costPrice: money.optional(),
+  equipment: z
+    .array(z.object({ stockItemId: id, quantity: positive }).strict())
+    .max(20)
+    .optional(),
 };
 const optional = (shape) =>
   Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, v.optional()]));
@@ -285,6 +302,18 @@ const shapes = {
     approve: z.boolean(),
     notes: z.string().max(2000).optional(),
     amount: positive.optional(),
+  },
+  createCharge: {
+    poolId: id.optional(),
+    requestId: id.optional(),
+    visitId: id.optional(),
+    description: text.max(300),
+    quantity: positive.max(10000).optional(),
+    unitPrice: positive.max(1000000),
+    catalogItemId: id.optional(),
+    notes: z.string().max(2000).optional(),
+    invoiceNow: z.boolean().optional(),
+    taxRate: z.number().min(0).max(100).optional(),
   },
   invoiceCharge: {
     amount: positive.optional(),
@@ -520,6 +549,55 @@ const shapes = {
   reorderCatalog: { ids: z.array(id).min(1).max(200) },
   createPlan: { code: z.string().max(40).optional(), ...plan },
   updatePlan: optional(plan),
+  createStockItem: { name: text.max(120), sku: z.string().max(60).optional() },
+  updateStockItem: {
+    name: text.max(120).optional(),
+    sku: z.string().max(60).optional(),
+    active: z.boolean().optional(),
+  },
+  stockMovement: {
+    type: z.enum(['IN', 'ADJUST']),
+    quantity: z
+      .number()
+      .finite()
+      .refine((n) => n !== 0, 'Quantity cannot be zero'),
+    unitCost: money.optional(),
+    note: z.string().max(500).optional(),
+  },
+  createLead: {
+    name: text.max(160),
+    email: z.string().trim().email().max(160).optional(),
+    phone: z.string().trim().max(40).optional(),
+    kind: z.enum(['QUOTE', 'CONTACT']).optional(),
+    selectedPlanCode: z.string().max(80).optional(),
+    poolLocation: z.string().max(250).optional(),
+    poolSize: z.string().max(80).optional(),
+    message: z.string().max(3000).optional(),
+    notes: z.string().max(8000).optional(),
+    status: z.enum(['NEW', 'CONTACTED', 'CONVERTED', 'CLOSED']).optional(),
+  },
+  // Weekly visit: Monday to Friday, on the hour or half hour, 08:00 to 17:30.
+  visitSlot: {
+    weekDay: z.number().int().min(1).max(5),
+    startTime: z
+      .string()
+      .regex(/^(0[89]|1[0-7]):(00|30)$/, 'Choose a time between 08:00 and 17:30'),
+  },
+  setCustomerPassword: { password: z.string().min(12).max(72) },
+  replanVisit: {
+    reasonCode: z.enum([
+      'TECHNICIAN_SICK',
+      'TECHNICIAN_HOLIDAY',
+      'TECHNICIAN_UNAVAILABLE',
+      'WEATHER',
+      'NO_ACCESS',
+      'OTHER',
+    ]),
+    reason: z.string().trim().max(1000).optional(),
+    technicianId: id.optional(),
+    scheduledAt: date.optional(),
+    force: z.boolean().optional(),
+  },
   updateLead: {
     status: z.enum(['NEW', 'CONTACTED', 'CONVERTED', 'CLOSED']).optional(),
     notes: z.string().max(8000).optional(),

@@ -38,6 +38,10 @@ app.use(
   rateLimit({ windowMs: 15 * 60000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false }),
 );
 app.use(
+  '/api/v1/quote-links',
+  rateLimit({ windowMs: 15 * 60000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }),
+);
+app.use(
   '/api/v1/auth',
   rateLimit({ windowMs: 15 * 60000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false }),
 );

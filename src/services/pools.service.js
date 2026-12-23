@@ -24,6 +24,9 @@ import { waterRanges, evaluateReadings, readingKey } from './shared/water.js';
 import { queryPage } from '../utils/pagination.js';
 import { sumLines } from '../utils/money.js';
 import { nextNumber } from './shared/sequence.js';
+import { generateVisits } from './scheduling.service.js';
+import { localDateISO, localToUtc, addCalendarDays } from '../utils/time.js';
+import { env } from '../config/env.js';
 
 const POOL_FIELDS = [
   'name',
@@ -359,6 +362,137 @@ export const updatePool = async (context) => {
   await p.save();
   await audit(context.user, 'POOL_UPDATE', 'Pool', p.id, before, p.toObject());
   return { data: p };
+};
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/*
+ * The customer's weekly visit day and time (client document, 22 December 2026): saved on the pool
+ * and, once maintenance runs, applied to the weekly schedule. Visits that have not started from
+ * tomorrow on move to the new day and time; the technician stays the same.
+ */
+export const setVisitSlot = async (context) => {
+  const p = await poolAccess(context.user, context.params.id);
+  if (!isOffice(context.user) && context.user.role !== 'CUSTOMER')
+    throw new AppError(403, 'Forbidden');
+  const { weekDay, startTime } = context.body;
+  const before = { weekDay: p.preferredVisitWeekDay, startTime: p.preferredVisitTime };
+  let moved = null;
+  const current = await Schedule.findOne({ poolId: p.id, active: true });
+  const contract = current?.contractId ? await Contract.findById(current.contractId) : null;
+  // Only a regular weekly or fortnightly schedule of an active contract can move by itself; any
+  // other case keeps the preference for the next schedule and the office arranges the rest.
+  const movable =
+    current &&
+    ['WEEKLY', 'FORTNIGHTLY'].includes(current.frequency) &&
+    contract?.status === 'ACTIVE' &&
+    contract.startsAt &&
+    contract.endsAt &&
+    (current.weekDay !== weekDay || current.startTime !== startTime);
+  if (movable) {
+    const from = localToUtc(
+      addCalendarDays(localDateISO(new Date(), env.timezone), 1),
+      '00:00',
+      env.timezone,
+    );
+    const termEnd = current.endDate || p.maintenanceEndAt || contract.endsAt;
+    // Claim the schedule: of two changes at the same moment, only one moves the visits.
+    const claimed = await Schedule.findOneAndUpdate(
+      { _id: current._id, active: true },
+      { $set: { active: false, endDate: from } },
+      { new: true },
+    );
+    if (!claimed) throw new AppError(409, 'The visit day is being changed; try again');
+    const toCancel = await Visit.find({
+      scheduleId: current._id,
+      scheduledAt: { $gte: from },
+      status: { $in: ['SCHEDULED', 'ASSIGNED'] },
+    })
+      .select('_id status')
+      .lean();
+    const now = new Date();
+    await Visit.updateMany(
+      { _id: { $in: toCancel.map((v) => v._id) } },
+      {
+        $set: {
+          status: 'CANCELLED',
+          cancelReason: 'Weekly visit day changed',
+          cancelReasonCode: 'RESCHEDULING',
+          cancelledAt: now,
+          lastStatusAt: now,
+        },
+      },
+    );
+    let next = null;
+    try {
+      next = await Schedule.create({
+        poolId: p.id,
+        contractId: current.contractId,
+        planId: current.planId,
+        technicianId: current.technicianId || p.primaryTechnicianId,
+        frequency: current.frequency,
+        weekDay,
+        startTime,
+        startDate: from,
+        endDate: termEnd,
+        serviceMinutes: current.serviceMinutes,
+      });
+      // The whole rest of the term, as activation does (the worker may be switched off).
+      const generated = await generateVisits(next, 366);
+      moved = { cancelled: toCancel.length, created: generated.created ?? 0 };
+    } catch (error) {
+      // Put everything back as it was: the old schedule and its visits.
+      if (next) {
+        await Visit.deleteMany({
+          scheduleId: next._id,
+          status: { $in: ['SCHEDULED', 'ASSIGNED'] },
+        });
+        await Schedule.deleteOne({ _id: next._id });
+      }
+      for (const status of ['SCHEDULED', 'ASSIGNED']) {
+        const ids = toCancel.filter((v) => v.status === status).map((v) => v._id);
+        if (ids.length)
+          await Visit.updateMany(
+            { _id: { $in: ids } },
+            {
+              $set: { status, lastStatusAt: now },
+              $unset: { cancelReason: 1, cancelReasonCode: 1, cancelledAt: 1 },
+            },
+          );
+      }
+      await Schedule.updateOne(
+        { _id: current._id },
+        { $set: { active: true, endDate: current.endDate ?? null } },
+      );
+      throw error;
+    }
+    p.scheduleId = next.id;
+    if (current.technicianId)
+      await notify(
+        current.technicianId,
+        'VISIT_RESCHEDULED',
+        'Weekly visit day changed',
+        `${p.name}: now ${WEEKDAYS[weekDay]} at ${startTime}`,
+        'Pool',
+        p._id,
+      );
+  }
+  p.preferredVisitWeekDay = weekDay;
+  p.preferredVisitTime = startTime;
+  await p.save();
+  if (
+    context.user.role === 'CUSTOMER' &&
+    (before.weekDay !== weekDay || before.startTime !== startTime)
+  )
+    await notifyOffice(
+      'OFFICE_ACTION',
+      'Customer changed the weekly visit day',
+      `${p.name}: now ${WEEKDAYS[weekDay]} at ${startTime}${current && !moved && (current.weekDay !== weekDay || current.startTime !== startTime) ? ' (visits not moved: arrange them by hand)' : ''}`,
+      'Pool',
+      p._id,
+    );
+  await audit(context.user, 'POOL_VISIT_SLOT', 'Pool', p.id, before, { weekDay, startTime, moved });
+  return { data: { weekDay, startTime, moved } };
 };
 
 export const correctPool = async (context) => {

@@ -1,4 +1,4 @@
-import { CatalogItem, Plan, VisitReport, Equipment } from '../models/index.js';
+import { CatalogItem, Plan, VisitReport, Equipment, StockItem } from '../models/index.js';
 import { pick } from '../utils/object.js';
 import { AppError } from '../errors/app-error.js';
 import { isOffice } from '../config/roles.js';
@@ -21,6 +21,7 @@ const ITEM_FIELDS = [
   'sortOrder',
   'active',
   'metadata',
+  'costPrice',
 ];
 
 // Chemicals use a fixed unit list so the technician app never receives free-text units.
@@ -51,6 +52,7 @@ export const catalog = (kind) => async (context) => {
   const { page, limit } = queryPage({ query: { limit: 100, ...context.query } });
   const [data, total] = await Promise.all([
     CatalogItem.find(filter)
+      .select(isOffice(context.user) ? '+costPrice' : '')
       .sort({ kind: 1, sortOrder: 1, name: 1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -75,7 +77,7 @@ export const createCatalog = async (context) => {
 };
 
 export const updateCatalog = async (context) => {
-  const d = await CatalogItem.findById(context.params.id);
+  const d = await CatalogItem.findById(context.params.id).select('+costPrice');
   if (!d) throw new AppError(404, 'Not found');
   validateItem(d.kind, { ...d.toObject(), ...context.body });
   const before = d.toObject();
@@ -142,7 +144,9 @@ export const fieldCatalog = async () => {
 export const listWaterRanges = async () => ({ data: await waterRanges() });
 
 export const listPlans = async (context) => ({
-  data: await Plan.find(isOffice(context.user) ? {} : { active: true }).sort('annualPrice'),
+  data: isOffice(context.user)
+    ? await Plan.find({}).select('+costPrice +equipment').sort('annualPrice')
+    : await Plan.find({ active: true }).sort('annualPrice'),
 });
 
 const PLAN_FIELDS = [
@@ -155,9 +159,27 @@ const PLAN_FIELDS = [
   'inclusions',
   'taxRate',
   'active',
+  'tagline',
+  'visitCalendar',
+  'extraClauses',
+  'costPrice',
+  'equipment',
 ];
 
+async function checkEquipment(equipment) {
+  const ids = (equipment || []).map((e) => e.stockItemId);
+  // One line per item (use the quantity for two of them): a sale takes each item out of stock once.
+  if (new Set(ids.map(String)).size !== ids.length)
+    throw new AppError(422, 'Each inventory item can be listed once; set its quantity instead');
+  if (
+    ids.length &&
+    (await StockItem.countDocuments({ _id: { $in: ids } })) !== new Set(ids.map(String)).size
+  )
+    throw new AppError(422, 'Equipment must be items of the inventory');
+}
+
 export const createPlan = async (context) => {
+  await checkEquipment(context.body.equipment);
   const plan = await Plan.create({
     code:
       context.body.code ||
@@ -172,8 +194,9 @@ export const createPlan = async (context) => {
 };
 
 export const updatePlan = async (context) => {
-  const p = await Plan.findById(context.params.id);
+  const p = await Plan.findById(context.params.id).select('+costPrice +equipment');
   if (!p) throw new AppError(404, 'Plan not found');
+  await checkEquipment(context.body.equipment);
   const before = p.toObject();
   Object.assign(p, pick(context.body, PLAN_FIELDS));
   p.version += 1;

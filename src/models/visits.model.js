@@ -94,6 +94,18 @@ export const Visit = create(
     cancelledAt: Date,
     cancelledFromStatus: String,
     rescheduledFrom: Date,
+    // "Could not go ahead": each time the office moves the visit to another technician or time.
+    replans: [
+      {
+        _id: false,
+        at: Date,
+        by: ref('User'),
+        reasonCode: String,
+        reason: String,
+        fromTechnicianId: ref('User'),
+        fromScheduledAt: Date,
+      },
+    ],
     notes: String,
   },
   [

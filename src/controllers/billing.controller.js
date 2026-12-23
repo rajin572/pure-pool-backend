@@ -26,6 +26,7 @@ export const checkout = createController(service.checkout);
 export const stripeWebhook = createController(service.stripeWebhook);
 
 export const pendingCharges = createController(service.pendingCharges);
+export const createPendingCharge = createController(service.createPendingCharge);
 
 export const reviewPendingCharge = createController(service.reviewPendingCharge);
 

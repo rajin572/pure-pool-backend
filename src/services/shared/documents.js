@@ -37,7 +37,7 @@ export const parties = async (company, { customerId, poolId, fallbackName }) => 
   };
 };
 
-/** Quote and invoice lines. Prices are stored net of VAT; there is no per-line discount. */
+/** Quote and invoice lines. Prices are stored net of VAT; `discount` is the line discount amount. */
 export const itemsTable = (items, { currency, taxRate }) => ({
   type: 'table',
   columns: [
@@ -52,7 +52,7 @@ export const itemsTable = (items, { currency, taxRate }) => ({
     [i.description, i.details].filter(Boolean).join('\n'),
     String(i.quantity ?? 1).replace('.', ','),
     printAmount(i.unitPrice, currency),
-    '—',
+    i.discount ? printAmount(i.discount, currency) : '—',
     `${String(taxRate).replace('.', ',')} %`,
     printAmount(i.total, currency),
   ]),

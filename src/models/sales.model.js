@@ -1,4 +1,4 @@
-import { create, ref, state, money, snap, str } from './schema.js';
+import { create, ref, state, money, snap, str, O } from './schema.js';
 
 export const Quote = create(
   'Quote',
@@ -49,6 +49,9 @@ export const Quote = create(
         details: String,
         quantity: Number,
         unitPrice: Number,
+        discountPercent: Number,
+        discount: Number,
+        catalogItemId: { type: O, ref: 'CatalogItem' },
         total: Number,
       },
     ],
@@ -63,6 +66,11 @@ export const Quote = create(
     sentAt: Date,
     // Set when the quote is sent: the version of the service terms its PDF carries.
     termsVersion: str(),
+    // Also set when sent: the plan's terms (calendar, own clauses) and the visit tariffs as the
+    // customer received them, so later edits to the plan do not change a sent quote.
+    termsSnapshot: snap,
+    // Link the office can send by WhatsApp: the customer sees the quote before signing in.
+    shareToken: { type: String, select: false, index: { unique: true, sparse: true } },
     viewedAt: Date,
     acceptedAt: Date,
     declinedAt: Date,

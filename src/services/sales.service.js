@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { isOffice } from '../config/roles.js';
+import { env } from '../config/env.js';
 import { poolAllowed, getQuote, office, getContract } from './shared/access.js';
 import { queryPage } from '../utils/pagination.js';
 import {
@@ -28,7 +30,7 @@ import {
   parties,
   totals,
 } from './shared/documents.js';
-import { SERVICE_TERMS, SERVICE_TERMS_VERSION, serviceTermsPage } from './shared/service-terms.js';
+import { SERVICE_TERMS_VERSION, serviceTermsPage, termsFor } from './shared/service-terms.js';
 import { assignVisit } from './scheduling.service.js';
 
 const DAY = 86400000;
@@ -109,7 +111,7 @@ export const quoteDetails = async (context) => {
     { path: 'customerId', select: 'name email phone' },
     { path: 'poolId', select: 'name propertyId' },
     { path: 'createdBy', select: 'name role avatarUrl' },
-    { path: 'planId' },
+    { path: 'planId' }, // cost fields stay out: they are not selected by default
     { path: 'affectedEquipmentId' },
   ]);
   if (context.user.role === 'CUSTOMER') {
@@ -130,7 +132,9 @@ export const quoteDetails = async (context) => {
     };
   }
   // Only quotes sent with the terms ask the customer to accept them.
-  const terms = q.termsVersion ? { version: q.termsVersion, clauses: SERVICE_TERMS } : null;
+  const terms = q.termsVersion
+    ? { version: q.termsVersion, clauses: termsFor(q.termsVersion, quoteTerms(q, q.planId).plan) }
+    : null;
   return { data: { ...quoteView(q, context.user), technician, terms } };
 };
 
@@ -283,6 +287,8 @@ export const sendQuote = async (context) => {
   q.status = 'SENT';
   q.sentAt = new Date();
   q.termsVersion = SERVICE_TERMS_VERSION;
+  q.termsSnapshot = await planTermsSnapshot(q.planId);
+  q.markModified('termsSnapshot');
   q.viewedAt = undefined; // a resent version has not been seen yet
   await q.save();
   if (q.kind === 'INSTALLATION')
@@ -418,6 +424,9 @@ async function issueRepairInvoice(q, actor) {
           details: i.details,
           quantity: i.quantity,
           unitPrice: i.unitPrice,
+          discountPercent: i.discountPercent,
+          discount: i.discount,
+          catalogItemId: i.catalogItemId,
           total: i.total,
         })),
     subtotal,
@@ -718,6 +727,9 @@ async function issueQuoteInvoice(q, actor) {
       details: i.details,
       quantity: i.quantity,
       unitPrice: i.unitPrice,
+      discountPercent: i.discountPercent,
+      discount: i.discount,
+      catalogItemId: i.catalogItemId,
       total: i.total,
     })),
     subtotal: q.subtotal,
@@ -954,6 +966,9 @@ async function issueContractInvoice(c, actor) {
           details: i.details,
           quantity: i.quantity,
           unitPrice: i.unitPrice,
+          discountPercent: i.discountPercent,
+          discount: i.discount,
+          catalogItemId: i.catalogItemId,
           total: i.total,
         }))
       : [
@@ -1125,13 +1140,58 @@ export const createRenewal = async (context) => {
   return { data: c, created: true };
 };
 
+/* ---------------------------- plan terms ---------------------------- */
+
+const PLAN_TERMS_FIELDS = 'name tagline visitsPerYear visitCalendar extraClauses';
+
+/** What a quote freezes when it is sent: its plan's terms and the visit tariffs of that day. */
+async function planTermsSnapshot(planId) {
+  if (!planId) return {};
+  const p = await Plan.findById(planId._id || planId)
+    .select(PLAN_TERMS_FIELDS)
+    .lean();
+  if (!p) return {};
+  const visitTariffs = await getPolicy('visitTariffs');
+  return {
+    plan: {
+      name: p.name,
+      tagline: p.tagline,
+      visitsPerYear: p.visitsPerYear,
+      visitCalendar: (p.visitCalendar || []).map(({ period, visits }) => ({ period, visits })),
+      extraClauses: (p.extraClauses || []).map(({ title, text }) => ({ title, text })),
+    },
+    tariffs: {
+      ordinaryVisitEUR: visitTariffs.ordinaryVisitEUR,
+      emergencyInHoursEUR: visitTariffs.emergencyInHoursEUR,
+    },
+  };
+}
+
+/**
+ * The plan terms a quote shows. A draft shows the plan as it is now; a sent quote shows what was
+ * frozen when it was sent. One sent before terms were frozen shows only the plan's name (no
+ * calendar, plan clauses or tariffs it never carried).
+ */
+function quoteTerms(q, livePlan, liveTariffs = null) {
+  const frozen = q.sentAt && !['TO_PRICE', 'DRAFT'].includes(q.status);
+  if (!frozen) return { plan: livePlan || null, tariffs: livePlan ? liveTariffs : null };
+  const s = q.termsSnapshot || {};
+  if (s.plan) return { plan: s.plan, tariffs: s.tariffs || null };
+  return { plan: livePlan?.name ? { name: livePlan.name } : null, tariffs: null };
+}
+
 /* ------------------------------- PDFs ------------------------------- */
 
 export const quotePdf = async (context) => {
   const q = await getQuote(context);
   if (context.user.role === 'CUSTOMER' && ['TO_PRICE', 'DRAFT'].includes(q.status))
     throw new AppError(404, 'Quote not found');
-  const plan = q.planId ? await Plan.findById(q.planId).select('name visitsPerYear') : null;
+  return buildQuotePdf(q);
+};
+
+async function buildQuotePdf(q) {
+  const live = q.planId ? await Plan.findById(q.planId).select(PLAN_TERMS_FIELDS).lean() : null;
+  const { plan, tariffs } = quoteTerms(q, live, live ? await getPolicy('visitTariffs') : null);
   const reference = q.number || q.id;
   const notes = [q.message, q.customerNote].filter((x) => x && x !== AUTO_QUOTE_MESSAGE);
   return {
@@ -1151,11 +1211,109 @@ export const quotePdf = async (context) => {
           ]
         : []),
       // A quote sent before the terms existed must not show conditions its customer never received.
-      ...(q.termsVersion || !q.sentAt ? serviceTermsPage(plan) : []),
+      ...(q.termsVersion || !q.sentAt
+        ? serviceTermsPage(plan, { version: q.termsVersion, tariffs })
+        : []),
     ]),
     filename: `${reference}.pdf`,
   };
+}
+
+/*
+ * Quote links (client document, 22 December 2026): the office sends a sent quote by WhatsApp; the
+ * link shows it, with its PDF, before the customer signs in. Accepting still needs the account.
+ */
+const SHARED_STATUSES = ['SENT', 'ACCEPTED', 'DECLINED', 'EXPIRED'];
+
+const websiteOrigin = () =>
+  env.websiteUrl ||
+  env.origins.find((o) => o !== env.adminUrl && !/localhost|127\.0\.0\.1/.test(o)) ||
+  env.origins[0];
+
+export const shareQuote = async (context) => {
+  office(context.user);
+  const q = await Quote.findById(context.params.id).select('+shareToken');
+  if (!q) throw new AppError(404, 'Quote not found');
+  if (!['SENT', 'ACCEPTED'].includes(q.status))
+    throw new AppError(409, 'Send the quote to the customer first');
+  if (!q.shareToken) {
+    q.shareToken = crypto.randomBytes(24).toString('base64url');
+    await q.save();
+  }
+  const customer = await User.findById(q.customerId).select('name phone');
+  await audit(context.user, 'QUOTE_SHARE', 'Quote', q.id);
+  return {
+    data: {
+      url: `${websiteOrigin()}/quote/${q.shareToken}`,
+      customerName: customer?.name,
+      customerPhone: customer?.phone,
+    },
+  };
 };
+
+async function sharedQuote(token) {
+  if (!/^[A-Za-z0-9_-]{32}$/.test(String(token || ''))) throw new AppError(404, 'Quote not found');
+  const q = await Quote.findOne({ shareToken: token, status: { $in: SHARED_STATUSES } });
+  if (!q) throw new AppError(404, 'Quote not found');
+  return q;
+}
+
+export const sharedQuoteDetails = async (context) => {
+  const q = await sharedQuote(context.params.token);
+  await q.populate([
+    { path: 'customerId', select: 'name' },
+    { path: 'poolId', select: 'name' },
+    { path: 'planId', select: 'name tagline inclusions visitsPerYear extraClauses' },
+  ]);
+  if (q.status === 'SENT' && !q.viewedAt)
+    await Quote.updateOne({ _id: q._id }, { $set: { viewedAt: new Date() } });
+  const expired = q.status === 'EXPIRED' || (q.validUntil && new Date(q.validUntil) < new Date());
+  return {
+    data: {
+      id: q.id,
+      number: q.number,
+      title: q.title,
+      kind: q.kind,
+      status: expired && q.status === 'SENT' ? 'EXPIRED' : q.status,
+      customerName: q.customerId?.name,
+      poolName: q.poolId?.name,
+      plan: q.planId
+        ? {
+            name: q.planId.name,
+            tagline: q.planId.tagline,
+            inclusions: q.planId.inclusions,
+            visitsPerYear: q.planId.visitsPerYear,
+          }
+        : null,
+      items: q.items.map((i) => ({
+        description: i.description,
+        details: i.details,
+        quantity: i.quantity,
+        unitPrice: i.unitPrice,
+        discountPercent: i.discountPercent,
+        discount: i.discount,
+        total: i.total,
+      })),
+      subtotal: q.subtotal,
+      taxRate: q.taxRate,
+      taxAmount: q.taxAmount,
+      total: q.total,
+      currency: q.currency,
+      message: q.message === AUTO_QUOTE_MESSAGE ? undefined : q.message,
+      sentAt: q.sentAt,
+      validUntil: q.validUntil,
+      terms: q.termsVersion
+        ? {
+            version: q.termsVersion,
+            clauses: termsFor(q.termsVersion, quoteTerms(q, q.planId).plan),
+          }
+        : null,
+    },
+  };
+};
+
+export const sharedQuotePdf = async (context) =>
+  buildQuotePdf(await sharedQuote(context.params.token));
 
 const CONTRACT_STATUS = {
   DRAFT: 'Borrador',

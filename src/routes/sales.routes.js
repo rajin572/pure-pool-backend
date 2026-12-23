@@ -3,6 +3,13 @@ import { z } from 'zod';
 import * as controller from '../controllers/sales.controller.js';
 import { workflowValidation as v } from '../middleware/workflow-validation.js';
 import { office, requiredStr, body, params, field } from './shared.js';
+import { validate } from '../middleware/validate.js';
+
+// Quote links sent by WhatsApp: no sign-in, the token is the key (own rate limit in app.js).
+export const publicRoutes = Router();
+const token = validate(z.object({ token: z.string().max(64) }), 'params');
+publicRoutes.get('/quote-links/:token', token, controller.sharedQuoteDetails);
+publicRoutes.get('/quote-links/:token/pdf', token, controller.sharedQuotePdf);
 
 const router = Router();
 router.get('/contracts', controller.contracts);
@@ -18,6 +25,7 @@ router.get('/quotes/:id', params, controller.quoteDetails);
 router.get('/quotes/:id/pdf', params, controller.quotePdf);
 router.patch('/quotes/:id/price', office, params, v.priceQuote, controller.priceQuote);
 router.post('/quotes/:id/send', office, params, controller.sendQuote);
+router.post('/quotes/:id/share', office, params, controller.shareQuote);
 router.post('/quotes/:id/respond', params, v.respondQuote, controller.respondQuote);
 router.post('/quotes/:id/reopen', params, controller.reopenQuote);
 router.post('/quotes/:id/remind', office, params, controller.remindQuote);

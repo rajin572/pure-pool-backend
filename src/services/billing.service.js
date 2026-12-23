@@ -9,6 +9,8 @@ import {
   Visit,
   Contract,
   Counter,
+  ServiceRequest,
+  CatalogItem,
 } from '../models/index.js';
 import { getInvoice, office, poolAllowed } from './shared/access.js';
 import { sumLines } from '../utils/money.js';
@@ -454,6 +456,8 @@ export const pendingCharges = async (context) => {
   const filter = {};
   if (context.query.status) filter.status = context.query.status;
   if (context.query.kind) filter.kind = context.query.kind;
+  if (context.query.requestId) filter.requestId = String(context.query.requestId);
+  if (context.query.visitId) filter.visitId = String(context.query.visitId);
   return {
     data: await PendingCharge.find(filter)
       .sort('-createdAt')
@@ -463,7 +467,79 @@ export const pendingCharges = async (context) => {
         select: 'name customerId',
         populate: { path: 'customerId', select: 'name' },
       })
-      .populate('visitId', 'scheduledAt type technicianId'),
+      .populate('visitId', 'scheduledAt type technicianId')
+      .populate('requestId', 'number kind description status'),
+  };
+};
+
+/*
+ * Client 23 Dec 2026: "when the customer asks for an extra service it never shows up to bill".
+ * The office adds a charge by hand, linked to the customer's service request and/or the visit
+ * that did the work (pool and contract follow from them). It waits in "Needs review" like the
+ * automatic ones, or is invoiced at once with `invoiceNow`.
+ */
+export const createPendingCharge = async (context) => {
+  office(context.user);
+  const b = context.body;
+  const request = b.requestId ? await ServiceRequest.findById(b.requestId) : null;
+  if (b.requestId && !request) throw new AppError(404, 'Service request not found');
+  if (request?.status === 'CANCELLED')
+    throw new AppError(409, 'This request was cancelled: there is nothing to charge');
+  const visitId = b.visitId || request?.visitId;
+  const visit = visitId ? await Visit.findById(visitId) : null;
+  if (b.visitId && !visit) throw new AppError(404, 'Visit not found');
+  const poolIds = [b.poolId, request?.poolId, visit?.poolId].filter(Boolean).map(String);
+  if (!poolIds.length) throw new AppError(422, 'Choose the customer pool, request or visit');
+  if (new Set(poolIds).size > 1)
+    throw new AppError(422, 'The request, visit and pool belong to different pools');
+  const pool = await Pool.findById(poolIds[0]);
+  if (!pool) throw new AppError(404, 'Pool not found');
+  if (b.catalogItemId && !(await CatalogItem.exists({ _id: b.catalogItemId })))
+    throw new AppError(422, 'Price list item not found');
+  const contract = await Contract.findOne({ poolId: pool._id, status: 'ACTIVE' })
+    .sort('-startsAt')
+    .select('_id');
+  const quantity = b.quantity ?? 1;
+  const amount = Math.round(quantity * b.unitPrice * 100) / 100;
+  const charge = await PendingCharge.create({
+    poolId: pool._id,
+    requestId: request?._id,
+    visitId: visit?._id,
+    contractId: visit?.contractId || contract?._id,
+    kind: 'SERVICE',
+    status: 'PENDING_REVIEW',
+    description: b.description.trim(),
+    reason: b.description.trim(),
+    quantity,
+    unitPrice: b.unitPrice,
+    amount,
+    catalogItemId: b.catalogItemId,
+    notes: b.notes?.trim() || undefined,
+    createdBy: context.user._id,
+  });
+  await audit(context.user, 'PENDING_CHARGE_CREATE', 'PendingCharge', charge.id, {}, { amount });
+  if (!b.invoiceNow) return { data: charge, created: true };
+  charge.status = 'APPROVED_FOR_QUOTE';
+  charge.reviewedBy = context.user._id;
+  charge.reviewedAt = new Date();
+  await charge.save();
+  let invoice;
+  try {
+    invoice = await chargeInvoice(charge, context.user, {
+      ...(b.taxRate !== undefined ? { taxRate: b.taxRate } : {}),
+    });
+  } catch (error) {
+    // No invoice: the charge goes back to "Needs review" (never left half-approved, so a retry
+    // cannot bill the customer twice) and the office is told why.
+    await PendingCharge.updateOne(
+      { _id: charge._id, invoiceId: { $exists: false } },
+      { $set: { status: 'PENDING_REVIEW' }, $unset: { reviewedBy: 1, reviewedAt: 1 } },
+    );
+    throw error;
+  }
+  return {
+    data: { ...charge.toObject(), status: 'INVOICED', invoice: invoiceView(invoice) },
+    created: true,
   };
 };
 
@@ -518,16 +594,23 @@ async function chargeInvoice(charge, actor, body = {}) {
   const { dueDays, taxRate } = await getPolicy('invoiceDefaults');
   const rate = Number(body.taxRate ?? taxRate);
   const context = { body, user: actor };
+  const description =
+    context.body.description ||
+    charge.description ||
+    (charge.kind === 'EXTRA_VISIT'
+      ? 'Extra visit (complimentary allowance used)'
+      : `Additional chemicals — ${charge.reason || ''}`.trim());
+  // A charge added by hand keeps its quantity × unit price, unless the review changed the amount.
+  const asEntered =
+    charge.unitPrice > 0 &&
+    Math.abs(Math.round((charge.quantity || 1) * charge.unitPrice * 100) / 100 - amount) < 0.005;
   const t = sumLines(
     [
       {
-        description:
-          context.body.description ||
-          (charge.kind === 'EXTRA_VISIT'
-            ? 'Extra visit (complimentary allowance used)'
-            : `Additional chemicals — ${charge.reason || ''}`.trim()),
-        quantity: 1,
-        unitPrice: amount,
+        description,
+        quantity: asEntered ? charge.quantity || 1 : 1,
+        unitPrice: asEntered ? charge.unitPrice : amount,
+        ...(charge.catalogItemId ? { catalogItemId: charge.catalogItemId } : {}),
       },
     ],
     rate,

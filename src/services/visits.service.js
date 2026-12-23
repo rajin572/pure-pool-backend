@@ -296,6 +296,125 @@ export const assign = async (context) => {
 };
 
 /*
+ * "Could not go ahead" (client document, 22 December 2026): the office records why a visit cannot
+ * happen as planned (technician ill or on holiday, weather, no access...) and gives it to another
+ * technician and/or another time. Without a new technician, a technician-related reason releases
+ * the visit to automatic assignment; other reasons keep the technician.
+ */
+const TECHNICIAN_REASONS = ['TECHNICIAN_SICK', 'TECHNICIAN_HOLIDAY', 'TECHNICIAN_UNAVAILABLE'];
+export const replanVisit = async (context) => {
+  office(context.user);
+  const b = context.body;
+  const v = await Visit.findById(context.params.id);
+  if (!v) throw new AppError(404, 'Visit not found');
+  if (!['SCHEDULED', 'ASSIGNED'].includes(v.status))
+    throw new AppError(409, 'Only visits that have not started can be moved');
+  if (b.reasonCode === 'OTHER' && !b.reason?.trim()) throw new AppError(422, 'Write the reason');
+  const before = {
+    technicianId: v.technicianId,
+    scheduledAt: v.scheduledAt,
+    rescheduledFrom: v.rescheduledFrom,
+    status: v.status,
+  };
+  const when = b.scheduledAt ? new Date(b.scheduledAt) : v.scheduledAt;
+  const newTech =
+    b.technicianId && String(b.technicianId) !== String(v.technicianId || '')
+      ? b.technicianId
+      : null;
+  if (newTech && !(await TechnicianProfile.exists({ userId: newTech, active: true })))
+    throw new AppError(422, 'Technician not found');
+  // Keeping the same technician at a new time must still fit their day.
+  if (!newTech && v.technicianId && !TECHNICIAN_REASONS.includes(b.reasonCode) && b.scheduledAt) {
+    try {
+      await checkCapacity(v.technicianId, when, v.id, v.plannedDurationMinutes);
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      if (!b.force)
+        throw new AppError(
+          409,
+          `${error.message}. Send force=true to save anyway.`,
+          'VISIT_CONFLICT',
+        );
+    }
+  }
+  v.replans.push({
+    at: new Date(),
+    by: context.user._id,
+    reasonCode: b.reasonCode,
+    reason: b.reason?.trim() || undefined,
+    fromTechnicianId: v.technicianId,
+    fromScheduledAt: v.scheduledAt,
+  });
+  if (b.scheduledAt && when.getTime() !== new Date(v.scheduledAt).getTime()) {
+    v.rescheduledFrom = v.scheduledAt;
+    v.scheduledAt = when;
+  }
+  const releases = !newTech && TECHNICIAN_REASONS.includes(b.reasonCode) && v.technicianId;
+  if (releases) {
+    v.technicianId = undefined;
+    v.status = 'SCHEDULED';
+    v.assignmentSource = 'MANUAL';
+    v.autoAssignAttemptedAt = undefined;
+    v.autoAssignReason = undefined;
+  }
+  v.lastStatusAt = new Date();
+  await v.save();
+  if (newTech) {
+    try {
+      await assignVisit(v, newTech);
+    } catch (error) {
+      // Put the visit back as it was: nothing half-done.
+      v.replans.pop();
+      v.technicianId = before.technicianId;
+      v.scheduledAt = before.scheduledAt;
+      v.rescheduledFrom = before.rescheduledFrom;
+      v.status = before.status;
+      await v.save();
+      throw error;
+    }
+  }
+  const fresh = await Visit.findById(v.id);
+  const timeText = localTime(fresh.scheduledAt);
+  if (String(before.scheduledAt) !== String(fresh.scheduledAt))
+    await notify(
+      v.customerId,
+      'VISIT_RESCHEDULED',
+      'Visit time changed',
+      `New time: ${timeText}`,
+      'Visit',
+      v._id,
+    );
+  if (before.technicianId && String(before.technicianId) !== String(fresh.technicianId || ''))
+    await notify(
+      before.technicianId,
+      'JOB_UNASSIGNED',
+      'Job moved to another technician',
+      v.title || v.type,
+      'Visit',
+      v._id,
+    );
+  if (newTech)
+    await notify(
+      newTech,
+      'JOB_ASSIGNED',
+      'New job assigned',
+      `${v.title || v.type} · ${timeText}`,
+      'Visit',
+      v._id,
+    );
+  await audit(context.user, 'VISIT_REPLAN', 'Visit', v.id, before, {
+    technicianId: fresh.technicianId,
+    scheduledAt: fresh.scheduledAt,
+    reasonCode: b.reasonCode,
+    reason: b.reason,
+  });
+  return {
+    data: fresh,
+    meta: releases ? { released: true, message: 'Released to automatic assignment' } : undefined,
+  };
+};
+
+/*
  * Schedule drawer "Change time". Keeps the technician; if the new slot clashes with the
  * technician's shift, capacity or another visit the call returns 409 VISIT_CONFLICT with the
  * reason, and `force: true` saves anyway ("you can still save").

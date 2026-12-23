@@ -28,3 +28,5 @@ export const listEquipment = createController(service.listEquipment);
 export const createDocument = createController(service.createDocument);
 
 export const documents = createController(service.documents);
+
+export const setVisitSlot = createController(service.setVisitSlot);

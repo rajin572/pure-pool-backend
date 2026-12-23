@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import { list } from './shared/list.js';
 import {
   User,
@@ -728,6 +729,34 @@ export const publicPlans = async () => ({
 
 export const leads = async (context) =>
   list(Lead, context.query.status ? { status: context.query.status } : {}, context);
+
+/*
+ * Client document, 22 December 2026, item 6: the office wanted to keep every customer's password.
+ * Passwords are stored only as a hash, so nobody can read them; instead an admin or manager sets a
+ * new one and gives it to the customer. All the customer's sessions are signed out.
+ */
+export const setCustomerPassword = async (context) => {
+  const u = await User.findOne({ _id: context.params.id, role: 'CUSTOMER' }).select(
+    '+passwordHash +tokenVersion',
+  );
+  if (!u) throw new AppError(404, 'Customer not found');
+  u.passwordHash = await bcrypt.hash(context.body.password, 12);
+  u.refreshHash = undefined;
+  u.refreshExpiresAt = undefined;
+  u.resetHash = undefined;
+  u.resetExpiresAt = undefined;
+  u.tokenVersion = (u.tokenVersion || 0) + 1;
+  await u.save();
+  await audit(context.user, 'CUSTOMER_PASSWORD_SET', 'User', u.id);
+  // Best effort, and never with the password itself.
+  await deliverMail(
+    u.email,
+    'Your Pure Pool password was changed',
+    `Hello ${u.name}, the Pure Pool office has set a new password for your account. ` +
+      'They will give it to you. If you did not ask for this, please contact the office.',
+  );
+  return { data: { message: 'Password set; the customer has been signed out everywhere' } };
+};
 
 export const updateLead = async (context) => {
   const d = await Lead.findById(context.params.id);

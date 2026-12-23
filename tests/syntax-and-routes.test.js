@@ -123,6 +123,8 @@ test('the same public endpoints remain outside authentication', () => {
       'POST /staff/accept-invite',
       'POST /public/leads',
       'GET /public/plans',
+      'GET /quote-links/:token',
+      'GET /quote-links/:token/pdf',
     ].sort(),
   );
 });

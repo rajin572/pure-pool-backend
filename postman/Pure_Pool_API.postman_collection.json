@@ -2779,6 +2779,53 @@
                   }
                 }
               ]
+            },
+            {
+              "name": "Set Customer Password",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Set Customer Password: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/customers/{{customerId}}/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "customers",
+                    "{{customerId}}",
+                    "password"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"password\": \"{{newPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Customer page \"Set new password\": the office sets a new password (12–72 characters) and gives it to the customer; every session of the customer is signed out and the customer gets an email (without the password).\n\n**Access:** ADMIN, MANAGER.\n\n**Endpoint:** `POST /customers/customerId/password`\n\n**Variables:** `baseUrl`, `customerId`, `newPassword`.\n\n**Successful status:** 200."
+              },
+              "response": []
             }
           ]
         },
@@ -3367,6 +3414,126 @@
                   }
                 }
               ]
+            },
+            {
+              "name": "Add Lead",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Add Lead: expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/leads",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "leads"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Marta Pérez\",\n  \"email\": \"marta@example.com\",\n  \"phone\": \"600111222\",\n  \"poolLocation\": \"Benissa\",\n  \"notes\": \"Called the office\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Leads page \"Add lead\": a lead entered by hand (source MANUAL). Name and an email or phone; 409 when the email or phone already exists.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /leads`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201."
+              },
+              "response": []
+            },
+            {
+              "name": "Export Leads",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Export Leads: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/leads/export",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "leads",
+                    "export"
+                  ]
+                },
+                "description": "Leads page \"Export to Excel\": an .xlsx file of every lead (optional `?status=`).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `GET /leads/export`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 200."
+              },
+              "response": []
+            },
+            {
+              "name": "Import Leads",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Import Leads: expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/leads/import",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "leads",
+                    "import"
+                  ]
+                },
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": [],
+                      "description": "An .xlsx or .csv file, at most 5 MB and 2000 rows."
+                    }
+                  ]
+                },
+                "description": "Leads page \"Import\": one .xlsx or .csv file (field `file`). The first row holds the headings: Name, Email or Phone (also Nombre, Correo, Teléfono), optional Location, Pool size, Plan, Message, Notes, Status. Rows whose email or phone already exists are skipped. Returns { created, skipped, errors[] }.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /leads/import`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201."
+              },
+              "response": []
             }
           ]
         }
@@ -5002,6 +5169,53 @@
                   }
                 }
               ]
+            },
+            {
+              "name": "Set Weekly Visit Slot",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Set Weekly Visit Slot: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "PUT",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/pools/{{poolId}}/visit-slot",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "pools",
+                    "{{poolId}}",
+                    "visit-slot"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"weekDay\": 3,\n  \"startTime\": \"10:00\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "The customer chooses the weekly visit day (1 = Monday … 5 = Friday) and time (08:00–17:30). With maintenance running, the visits from tomorrow move to the new day and time.\n\n**Access:** Pool owner (CUSTOMER) or office.\n\n**Endpoint:** `PUT /pools/poolId/visit-slot`\n\n**Variables:** `baseUrl`, `poolId`.\n\n**Successful status:** 200."
+              },
+              "response": []
             }
           ]
         },
@@ -6716,6 +6930,239 @@
               }
             }
           ]
+        },
+        {
+          "name": "List Stock Items",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('List Stock Items: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/stock-items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "stock-items"
+              ]
+            },
+            "description": "Prices and services > Inventory: items in stock with quantity, average cost and stock value.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `GET /stock-items`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 200."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Stock Item",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Create Stock Item: expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if (pm.response.code === 201) pm.environment.set('stockItemId', pm.response.json().data._id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/stock-items",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "stock-items"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Ozone generator\",\n  \"sku\": \"OZ-01\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Inventory \"Add item\" (e.g. Ozone generator). Saves stockItemId.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /stock-items`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201."
+          },
+          "response": []
+        },
+        {
+          "name": "Update Stock Item",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Update Stock Item: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/stock-items/{{stockItemId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "stock-items",
+                "{{stockItemId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Rename or turn off a stock item.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /stock-items/stockItemId`\n\n**Variables:** `baseUrl`, `stockItemId`.\n\n**Successful status:** 200."
+          },
+          "response": []
+        },
+        {
+          "name": "Record Stock Movement",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Record Stock Movement: expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/stock-items/{{stockItemId}}/movements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "stock-items",
+                "{{stockItemId}}",
+                "movements"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"IN\",\n  \"quantity\": 5,\n  \"unitCost\": 180,\n  \"note\": \"Supplier delivery\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "IN = goods received (quantity > 0 and unit cost; the average cost is re-weighted). ADJUST = stock count correction (signed quantity). Plan sales take their equipment out automatically (OUT) when the plan is paid.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /stock-items/stockItemId/movements`\n\n**Variables:** `baseUrl`, `stockItemId`.\n\n**Successful status:** 201."
+          },
+          "response": []
+        },
+        {
+          "name": "List Stock Movements",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('List Stock Movements: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/stock-movements",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "stock-movements"
+              ]
+            },
+            "description": "Inventory history (optional `?stockItemId=`), newest first.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `GET /stock-movements`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 200."
+          },
+          "response": []
+        },
+        {
+          "name": "Cost Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Cost Summary: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/costs/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "costs",
+                "summary"
+              ]
+            },
+            "description": "Prices and services > Costs: each plan and price-list item with price, cost, profit, margin and the largest discount that keeps the minimum margin (costPolicy), plus revenue, cost and profit of what was paid between `from` and `to` (default: this year).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `GET /costs/summary`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 200."
+          },
+          "response": []
         }
       ],
       "description": "Maintenance plans and reusable services/parts/chemical/checklist catalog items."
@@ -7804,6 +8251,110 @@
                   }
                 }
               ]
+            },
+            {
+              "name": "Share Quote Link",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Share Quote Link: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/quotes/{{quoteId}}/share",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "quotes",
+                    "{{quoteId}}",
+                    "share"
+                  ]
+                },
+                "description": "Quote \"Send by WhatsApp\": returns the quote link (website /quote/<token>) and the customer phone. The quote must be sent first.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /quotes/quoteId/share`\n\n**Variables:** `baseUrl`, `quoteId`.\n\n**Successful status:** 200."
+              },
+              "response": []
+            },
+            {
+              "name": "View Shared Quote",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('View Shared Quote: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/quote-links/{{quoteShareToken}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "quote-links",
+                    "{{quoteShareToken}}"
+                  ]
+                },
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "The page the WhatsApp link opens: the quote, its lines, totals and terms. Accepting still needs the customer to sign in.\n\n**Access:** Public — no bearer token; the token in the link is the key.\n\n**Endpoint:** `GET /quote-links/quoteShareToken`\n\n**Variables:** `baseUrl`, `quoteShareToken`.\n\n**Successful status:** 200."
+              },
+              "response": []
+            },
+            {
+              "name": "Download Shared Quote PDF",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Download Shared Quote PDF: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/quote-links/{{quoteShareToken}}/pdf",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "quote-links",
+                    "{{quoteShareToken}}",
+                    "pdf"
+                  ]
+                },
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "PDF of a shared quote (same document as Download Quote PDF).\n\n**Access:** Public — no bearer token; the token in the link is the key.\n\n**Endpoint:** `GET /quote-links/quoteShareToken/pdf`\n\n**Variables:** `baseUrl`, `quoteShareToken`.\n\n**Successful status:** 200."
+              },
+              "response": []
             }
           ]
         },
@@ -9330,6 +9881,51 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test('List Pending Charges: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Add Charge (office)",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/pending-charges",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "pending-charges"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"requestId\": \"{{requestId}}\",\n  \"description\": \"Cambio de junta de la bomba\",\n  \"quantity\": 2,\n  \"unitPrice\": 12.5,\n  \"notes\": \"Office note\",\n  \"invoiceNow\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Client, 23 December 2026: the office bills an extra service the customer asked for. Linked to a service request and/or the visit that did the work (pool and contract follow from them). Price = quantity x unitPrice, net of VAT. Waits in \"Needs review\", or is invoiced at once with invoiceNow:true.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /pending-charges`\n\n**Variables:** `baseUrl`, `requestId`.\n\n**Successful status:** 201."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Review Pending Charge: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                      "if (pm.response.code === 200 && pm.response.json().data.invoice) pm.environment.set('invoiceId', pm.response.json().data.invoice._id);"
                     ]
                   }
                 }
@@ -10864,6 +11460,53 @@
                   }
                 }
               ]
+            },
+            {
+              "name": "Visit Could Not Go Ahead",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Visit Could Not Go Ahead: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/visits/{{visitId}}/replan",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "visits",
+                    "{{visitId}}",
+                    "replan"
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"reasonCode\": \"TECHNICIAN_SICK\",\n  \"reason\": \"Off sick today\",\n  \"technicianId\": \"{{technicianId}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Schedule \"Could not go ahead\": records the reason (TECHNICIAN_SICK, TECHNICIAN_HOLIDAY, TECHNICIAN_UNAVAILABLE, WEATHER, NO_ACCESS, OTHER) and moves the visit to another technician and/or time. With a technician reason and no new technician, the visit goes back to automatic assignment (never to the same technician).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /visits/visitId/replan`\n\n**Variables:** `baseUrl`, `visitId`, `technicianId`.\n\n**Successful status:** 200."
+              },
+              "response": []
             }
           ]
         },

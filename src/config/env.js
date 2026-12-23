@@ -11,6 +11,8 @@ export const env = {
   timezone: process.env.COMPANY_TIMEZONE || 'Europe/Madrid',
   // Admin dashboard origin (staff invitation link) and the inbox for website contact/quote messages.
   adminUrl: (process.env.ADMIN_URL || '').trim().replace(/\/+$/, ''),
+  // Customer website origin: quote links sent by WhatsApp open <WEBSITE_URL>/quote/<token>.
+  websiteUrl: (process.env.WEBSITE_URL || '').trim().replace(/\/+$/, ''),
   officeEmail: (process.env.OFFICE_EMAIL || process.env.ADMIN_EMAIL || '').trim(),
   autoVisitGenerationEnabled:
     (process.env.AUTO_VISIT_GENERATION_ENABLED || 'false').toLowerCase() === 'true',

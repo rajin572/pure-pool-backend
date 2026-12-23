@@ -81,7 +81,8 @@ export const Lead = create(
   'Lead',
   {
     name: str(true),
-    email: { ...str(true), lowercase: true },
+    // Required on the website form; a lead entered or imported by the office may have only a phone.
+    email: { ...str(), lowercase: true },
     phone: String,
     kind: state(['QUOTE', 'CONTACT'], 'QUOTE'),
     selectedPlanCode: String,
@@ -89,6 +90,8 @@ export const Lead = create(
     poolSize: String,
     message: String,
     status: state(['NEW', 'CONTACTED', 'CONVERTED', 'CLOSED'], 'NEW'),
+    // WEBSITE = the public form; MANUAL / IMPORT = entered by the office.
+    source: state(['WEBSITE', 'MANUAL', 'IMPORT'], 'WEBSITE'),
     assignedTo: ref('User'),
     customerId: ref('User'),
     notes: String,

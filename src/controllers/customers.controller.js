@@ -1,5 +1,6 @@
 import * as service from '../services/customers.service.js';
-import { createController } from '../utils/controller.js';
+import * as leadsService from '../services/leads.service.js';
+import { createController, createFileController } from '../utils/controller.js';
 
 export const listCustomers = createController(service.listCustomers);
 
@@ -37,3 +38,11 @@ export const leads = createController(service.leads);
 export const updateLead = createController(service.updateLead);
 
 export const globalSearch = createController(service.globalSearch);
+
+export const createLead = createController(leadsService.createLead);
+
+export const importLeads = createController(leadsService.importLeads);
+
+export const exportLeads = createFileController(leadsService.exportLeads);
+
+export const setCustomerPassword = createController(service.setCustomerPassword);

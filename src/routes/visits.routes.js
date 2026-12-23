@@ -35,6 +35,7 @@ router.patch(
   controller.rescheduleVisit,
 );
 router.post('/visits/:id/restore', office, params, controller.restoreVisit);
+router.post('/visits/:id/replan', office, params, v.replanVisit, controller.replanVisit);
 router.patch('/visits/:id/status', field, params, v.visitStatus, controller.visitStatus);
 router.post(
   '/visits/:id/complete-installation',

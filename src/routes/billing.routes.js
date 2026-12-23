@@ -18,6 +18,7 @@ router.get(
   controller.complimentaryVisitStatus,
 );
 router.get('/pending-charges', office, controller.pendingCharges);
+router.post('/pending-charges', office, v.createCharge, controller.createPendingCharge);
 router.post(
   '/pending-charges/:id/review',
   office,

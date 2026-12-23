@@ -4,6 +4,7 @@ import * as controller from '../controllers/customers.controller.js';
 import { office, body, params, requiredStr, email, customerOrOffice, object } from './shared.js';
 import { authorize } from '../middleware/auth.js';
 import { workflowValidation as v } from '../middleware/workflow-validation.js';
+import { uploadSheet } from '../middleware/upload.js';
 
 export const publicRoutes = Router();
 publicRoutes.post(
@@ -34,6 +35,14 @@ router.patch(
   controller.setCustomerStatus,
 );
 router.delete('/customers/:id', authorize('ADMIN', 'MANAGER'), params, controller.deleteCustomer);
+// The office sets a new password for a customer (it can never read the old one).
+router.post(
+  '/customers/:id/password',
+  authorize('ADMIN', 'MANAGER'),
+  params,
+  v.setCustomerPassword,
+  controller.setCustomerPassword,
+);
 router.get('/customers/:id/notes', office, params, controller.listCustomerNotes);
 router.post('/customers/:id/notes', office, params, v.customerNote, controller.addCustomerNote);
 router.get('/signups', office, controller.listSignups);
@@ -53,6 +62,9 @@ router.post(
   controller.savePoolOnboarding,
 );
 router.get('/leads', office, controller.leads);
+router.post('/leads', office, v.createLead, controller.createLead);
+router.get('/leads/export', office, controller.exportLeads);
+router.post('/leads/import', office, uploadSheet, controller.importLeads);
 router.patch('/leads/:id', office, params, v.updateLead, controller.updateLead);
 router.post(
   '/properties',

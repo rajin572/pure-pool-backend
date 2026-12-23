@@ -6,6 +6,7 @@ import { AppError } from '../errors/app-error.js';
 import { env } from '../config/env.js';
 import { localDateISO, localToUtc, addCalendarDays } from '../utils/time.js';
 import { scheduleRepairJob } from './sales.service.js';
+import { deductPlanEquipment } from './inventory.service.js';
 
 const yearLater = (date) => {
   const d = new Date(date);
@@ -122,6 +123,17 @@ export async function activatePaidService(invoice) {
         'Contract',
         c.id,
       );
+      // The sale is complete: its equipment (ozone generator, pH pump) leaves the stock. Last, so a
+      // stock problem can never stop the installation job or the notices; the office is told instead.
+      try {
+        await deductPlanEquipment(c);
+      } catch (error) {
+        await officeAlert(
+          pool,
+          'Stock not updated',
+          `The equipment for ${pool.name}'s plan could not be taken out of stock (${error.message}). Correct it in Prices and services > Inventory.`,
+        );
+      }
     }
     return {
       activated: true,

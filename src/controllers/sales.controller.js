@@ -40,3 +40,9 @@ export const updateContract = createController(service.updateContract);
 export const signContract = createController(service.signContract);
 
 export const createRenewal = createController(service.createRenewal);
+
+export const shareQuote = createController(service.shareQuote);
+
+export const sharedQuoteDetails = createController(service.sharedQuoteDetails);
+
+export const sharedQuotePdf = createFileController(service.sharedQuotePdf);

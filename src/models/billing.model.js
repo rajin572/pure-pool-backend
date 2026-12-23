@@ -1,4 +1,4 @@
-import { create, str, ref, state, money } from './schema.js';
+import { create, str, ref, state, money, O } from './schema.js';
 
 export const Invoice = create(
   'Invoice',
@@ -19,6 +19,9 @@ export const Invoice = create(
         details: String,
         quantity: Number,
         unitPrice: Number,
+        discountPercent: Number,
+        discount: Number,
+        catalogItemId: { type: O, ref: 'CatalogItem' },
         total: Number,
       },
     ],
@@ -82,7 +85,10 @@ export const PendingCharge = create(
     visitId: ref('Visit'),
     reportId: ref('VisitReport'),
     contractId: ref('Contract'),
-    kind: state(['CHEMICAL_EXCESS', 'EXTRA_VISIT', 'OTHER'], 'OTHER'),
+    // Added by the office (client 23 Dec 2026): an extra service the customer asked for, linked to
+    // its service request and/or the visit that did it.
+    requestId: ref('ServiceRequest'),
+    kind: state(['CHEMICAL_EXCESS', 'EXTRA_VISIT', 'SERVICE', 'OTHER'], 'OTHER'),
     status: state(
       ['PENDING_REVIEW', 'APPROVED_FOR_QUOTE', 'WAIVED', 'QUOTED', 'INVOICED'],
       'PENDING_REVIEW',
@@ -92,6 +98,10 @@ export const PendingCharge = create(
     allowance: Number,
     unit: String,
     reason: String,
+    description: String,
+    unitPrice: { type: Number, min: 0 },
+    catalogItemId: ref('CatalogItem'),
+    createdBy: ref('User'),
     evidence: [String],
     reviewedBy: ref('User'),
     reviewedAt: Date,
@@ -99,5 +109,8 @@ export const PendingCharge = create(
     invoiceId: ref('Invoice'),
     notes: String,
   },
-  [[{ poolId: 1, status: 1 }, {}]],
+  [
+    [{ poolId: 1, status: 1 }, {}],
+    [{ requestId: 1 }, { sparse: true }],
+  ],
 );

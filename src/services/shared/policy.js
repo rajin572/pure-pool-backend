@@ -77,10 +77,16 @@ export const POLICY_DEFAULTS = {
     name: 'PUREPOOL',
     taxId: '',
     address: 'Plaça Espanya, 1, 03801 Alcoi, Alicante',
-    email: 'info@purepool.es',
-    phone: '645 261 272',
+    // Contact details from the client, 23 December 2026.
+    email: 'infopurepool@gmail.com',
+    phone: '+34 645 26 12 72',
     website: 'www.purepool.es',
   },
+  // "Tarifas por visita" on every plan's terms page (client document, 22 December 2026). Net of VAT.
+  visitTariffs: { ordinaryVisitEUR: 20.37, emergencyInHoursEUR: 40 },
+  // Prices and services > Costs: the lowest margin the office wants to keep. The "maximum
+  // discount" of a product is the discount that brings it down to this margin.
+  costPolicy: { minMarginPercent: 30 },
 };
 
 const money = z.number().finite().nonnegative();
@@ -176,6 +182,10 @@ const VALIDATORS = {
       website: z.string().trim().max(120).optional(),
     })
     .strict(),
+  visitTariffs: z
+    .object({ ordinaryVisitEUR: money.optional(), emergencyInHoursEUR: money.optional() })
+    .strict(),
+  costPolicy: z.object({ minMarginPercent: z.number().min(0).max(95).optional() }).strict(),
 };
 
 export const COMMERCIAL_POLICY_KEYS = [
@@ -184,6 +194,8 @@ export const COMMERCIAL_POLICY_KEYS = [
   'chemicalAllowancePolicy',
   'commercialPoolCorrectionPolicy',
   'companyProfile',
+  'visitTariffs',
+  'costPolicy',
 ];
 
 export function validatePolicyValue(key, value) {

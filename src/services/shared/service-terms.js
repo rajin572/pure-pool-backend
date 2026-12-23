@@ -1,12 +1,15 @@
 /*
  * "Condiciones del servicio": the page added to every quote PDF and the text the customer accepts on
  * the quote screen. The clauses are the client's own text (quote example PRE-2026-0002, received
- * 21 December 2026); do not reword them. When the client changes them, raise SERVICE_TERMS_VERSION and
- * keep the old text: a quote stores the version it was sent with.
+ * 21 December 2026, and the requirements document of 22 December 2026); do not reword them. When
+ * the client changes them, raise SERVICE_TERMS_VERSION and keep the old text: a quote stores the
+ * version it was sent with, and shows that version's clauses.
  */
-export const SERVICE_TERMS_VERSION = '2026-12';
+import { printAmount } from '../../utils/pdf.js';
 
-export const SERVICE_TERMS = [
+export const SERVICE_TERMS_VERSION = '2026-12-22';
+
+const TERMS_2026_12 = [
   {
     title: '1. Objeto y alcance',
     paragraphs: [
@@ -65,33 +68,108 @@ export const SERVICE_TERMS = [
   },
 ];
 
+const CLAUSE_8_2026_12_22 = {
+  title: '8. Documentación y cambios',
+  paragraphs: [
+    'La documentación propia de PUREPOOL no podrá reproducirse sin autorización. La app y la plataforma web de PUREPOOL, incluidos sus contenidos y desarrollos propios, son propiedad de PUREPOOL. El cliente podrá utilizarlas para consultar y gestionar los servicios contratados. La reventa, sublicencia o comercialización de la app, de la plataforma web o del acceso a ellas requiere autorización previa y por escrito de PUREPOOL. Esta cláusula se entiende sin perjuicio de los derechos del cliente sobre sus propios datos.',
+  ],
+};
+
+// Client document of 22 December 2026: clause 8 now covers the app and the web platform. The client
+// sent it in English only; this Spanish wording is ours until the client confirms it (Q-64).
+export const SERVICE_TERMS = TERMS_2026_12.map((clause) =>
+  clause.title.startsWith('8.') ? CLAUSE_8_2026_12_22 : clause,
+);
+
+const TERMS_BY_VERSION = { '2026-12': TERMS_2026_12, [SERVICE_TERMS_VERSION]: SERVICE_TERMS };
+
+/**
+ * Clauses for a quote: those of the version it was sent with, plus the plan's own clauses
+ * (e.g. the pH dosing pump of Infinity) after clause 4, as on the client's terms pages.
+ */
+export const termsFor = (version, plan) => {
+  const base = TERMS_BY_VERSION[version] || SERVICE_TERMS;
+  const extra = (plan?.extraClauses || [])
+    .filter((c) => c?.title && c?.text)
+    .map((c) => ({
+      title: c.title,
+      paragraphs: c.text
+        .split(/\n\s*\n/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    }));
+  return [...base.slice(0, 4), ...extra, ...base.slice(4)];
+};
+
 const column = (clauses) =>
   clauses.flatMap(({ title, paragraphs }) => [
     { type: 'heading', text: title },
     ...paragraphs.map((text) => ({ text })),
   ]);
 
-// The visit calendar and the price per visit on the client's example belong to one plan ("Balance")
-// that is not in the catalog, so only the plan's own yearly visits are printed here.
-export const serviceTermsPage = (plan) => [
-  { type: 'page' },
-  { type: 'title', text: 'Condiciones del servicio' },
-  { type: 'subtitle', text: `PurePool${plan ? ` ${plan.name}` : ''} · Resumen contractual` },
-  ...(plan?.visitsPerYear
-    ? [
-        { type: 'heading', text: 'Plan de control y mantenimiento' },
-        { type: 'row', left: 'Total anual', right: `${plan.visitsPerYear} visitas` },
-        {
-          text: 'Distribución orientativa. Calendario y frecuencia definitiva pendientes de acordar por escrito.',
-        },
-        { type: 'spacer', height: 8 },
-      ]
-    : []),
+const euros = (n) => (Number.isInteger(Number(n)) ? `${Number(n)} €` : printAmount(n));
+
+/** "Plan de control y mantenimiento": the plan's visit calendar (or only its yearly visits). */
+const planColumn = (plan) => {
+  const calendar = (plan.visitCalendar || []).filter((row) => row?.period);
+  const total = calendar.length
+    ? calendar.reduce((n, row) => n + Number(row.visits || 0), 0)
+    : plan.visitsPerYear;
+  if (!total && !calendar.length) return [];
+  return [
+    { type: 'heading', text: 'Plan de control y mantenimiento' },
+    { text: 'Periodo | Visitas previstas', tight: true },
+    ...calendar.map((row) => ({ text: `${row.period} | ${row.visits}`, tight: true })),
+    { text: `Total anual | ${total} visitas` },
+    {
+      text: 'Distribución orientativa. Calendario y frecuencia definitiva pendientes de acordar por escrito.',
+    },
+  ];
+};
+
+const tariffsColumn = (tariffs) => [
+  { type: 'heading', text: 'Tarifas por visita' },
+  { text: `• Visita ordinaria: ${euros(tariffs.ordinaryVisitEUR)}.`, tight: true },
+  { text: `• Urgencia en horario habitual: ${euros(tariffs.emergencyInHoursEUR)}.`, tight: true },
   {
-    type: 'columns',
-    left: column(SERVICE_TERMS.slice(0, 4)),
-    right: column(SERVICE_TERMS.slice(4)),
+    text: '• Urgencia fuera de horario, domingos o festivos: importe a acordar previamente con el técnico de mantenimiento.',
+    tight: true,
   },
-  { type: 'spacer', height: 6 },
-  { type: 'boxes', labels: ['Fecha', 'Firma PUREPOOL', 'Firma del cliente'] },
+  { text: '• IVA de estas tarifas: no incluido.' },
 ];
+
+/**
+ * The terms page. With a plan it carries the plan's calendar and the visit tariffs (the
+ * `visitTariffs` setting), as on the client's pages for Smart Check, Oasis Service, First In Line,
+ * Balance and Infinity.
+ */
+export const serviceTermsPage = (plan, { version, tariffs } = {}) => {
+  const clauses = termsFor(version, plan);
+  const split = clauses.findIndex((c) => c.title.startsWith('5.'));
+  const top = plan ? planColumn(plan) : [];
+  return [
+    { type: 'page' },
+    { type: 'title', text: 'Condiciones del servicio' },
+    {
+      type: 'subtitle',
+      text: plan
+        ? plan.tagline
+          ? `${plan.name} · «${plan.tagline}»`
+          : `PurePool ${plan.name} · Resumen contractual`
+        : 'PurePool · Resumen contractual',
+    },
+    ...(plan && (top.length || tariffs)
+      ? [
+          { type: 'columns', left: top, right: tariffs ? tariffsColumn(tariffs) : [] },
+          { type: 'spacer', height: 8 },
+        ]
+      : []),
+    {
+      type: 'columns',
+      left: column(clauses.slice(0, split < 0 ? 4 : split)),
+      right: column(clauses.slice(split < 0 ? 4 : split)),
+    },
+    { type: 'spacer', height: 6 },
+    { type: 'boxes', labels: ['Fecha', 'Firma PUREPOOL', 'Firma del cliente'] },
+  ];
+};

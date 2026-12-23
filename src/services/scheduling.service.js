@@ -175,8 +175,15 @@ export async function autoAssign(visits) {
       continue;
     }
     const target = await Pool.findById(visit.poolId).populate('propertyId');
+    // A technician the office took off this visit (ill, on holiday, unavailable) is not chosen again.
+    const excluded = new Set(
+      (visit.replans || [])
+        .filter((r) => r.fromTechnicianId && /^TECHNICIAN_/.test(r.reasonCode || ''))
+        .map((r) => String(r.fromTechnicianId)),
+    );
     const all = [];
     for (const profile of profiles) {
+      if (excluded.has(String(profile.userId))) continue;
       if (!hasShift(profile, visit.scheduledAt, visit.plannedDurationMinutes)) continue;
       let current;
       try {

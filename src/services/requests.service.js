@@ -55,6 +55,17 @@ export const createRequest = async (context) => {
     !(await Visit.exists({ poolId: p.id, technicianId: context.user.id }))
   )
     throw new AppError(403, 'Not assigned');
+  // Client document, 22 December 2026: until the plan is paid (or after it ends) the customer
+  // cannot request services.
+  if (
+    context.user.role === 'CUSTOMER' &&
+    (!p.paymentConfirmedAt || (p.maintenanceEndAt && new Date(p.maintenanceEndAt) < new Date()))
+  )
+    throw new AppError(
+      403,
+      'Your plan is not active. Accept your quote and pay it to request services.',
+      'PLAN_NOT_ACTIVE',
+    );
   const kind = context.body.kind || 'OTHER';
   const urgency = context.body.urgency || (kind === 'EMERGENCY' ? 'URGENT' : 'NORMAL');
   const d = await ServiceRequest.create({

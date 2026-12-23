@@ -46,3 +46,5 @@ export const reviewReport = createController(service.reviewReport);
 export const officeCreateReport = createController(service.officeCreateReport);
 
 export const reportPdf = createFileController(service.reportPdf);
+
+export const replanVisit = createController(service.replanVisit);

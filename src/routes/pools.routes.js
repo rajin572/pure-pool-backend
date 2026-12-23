@@ -25,6 +25,7 @@ router.get('/pools', controller.pools);
 router.get('/pools/:id', params, controller.poolDetails);
 router.get('/pools/:id/water', params, controller.poolWater);
 router.patch('/pools/:id', params, v.updatePool, controller.updatePool);
+router.put('/pools/:id/visit-slot', params, v.visitSlot, controller.setVisitSlot);
 router.post('/pools/:poolId/corrections', field, poolParam, v.correctPool, controller.correctPool);
 router.get('/pool-corrections', office, controller.listCorrections);
 router.post(
