@@ -50,3 +50,45 @@ export const Incident = create(
   },
   [[{ status: 1, severity: 1 }, {}]],
 );
+
+// Warranty tab (client 23 Dec 2026): anyone (customer, technician, installer, office) reports a
+// machine fault with photos; the office handles it. The warranty is 3 years from installation.
+export const WarrantyClaim = create(
+  'WarrantyClaim',
+  {
+    number: { ...str(), unique: true, sparse: true },
+    poolId: ref('Pool', true),
+    customerId: ref('User', true),
+    equipmentId: ref('Equipment'),
+    // Copied from the machine when the claim is opened (or typed when it is not registered).
+    machine: str(),
+    model: str(),
+    serialNumber: str(),
+    installedAt: Date,
+    warrantyEndsAt: Date,
+    withinWarranty: { type: Boolean, default: null },
+    description: str(true),
+    photos: [String],
+    status: state(['OPEN', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'RESOLVED'], 'OPEN'),
+    openedBy: ref('User', true),
+    openedByRole: String,
+    visitId: ref('Visit'),
+    resolution: String,
+    resolvedAt: Date,
+    events: [
+      {
+        _id: false,
+        type: { type: String },
+        status: String,
+        at: Date,
+        by: ref('User'),
+        note: String,
+      },
+    ],
+  },
+  [
+    [{ status: 1, createdAt: -1 }, {}],
+    [{ poolId: 1, createdAt: -1 }, {}],
+    [{ customerId: 1, createdAt: -1 }, {}],
+  ],
+);

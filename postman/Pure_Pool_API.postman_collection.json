@@ -4002,7 +4002,7 @@
                     }
                   }
                 },
-                "description": "Back Office \"New technician\". password is optional: without it a temporary password is emailed (or returned once as temporaryPassword when email is not configured). Employee number is generated (PT-001...).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /technicians`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201.\n\n**Saved after success:** `technicianId`, `technicianProfileId`."
+                "description": "Back Office \"New technician\". password is optional: without it a temporary password is emailed (or returned once as temporaryPassword when email is not configured). Employee number is generated (PT-001...).\n\nClient 23 Dec 2026: `kind` = TECHNICIAN (regular visits, default) or INSTALLER (installation jobs, installation photos and machines only).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /technicians`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201.\n\n**Saved after success:** `technicianId`, `technicianProfileId`."
               },
               "response": [
                 {
@@ -4097,7 +4097,7 @@
                     }
                   }
                 },
-                "description": "Use technicianProfileId, not technicianId. Shift end must be later than shift start.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /technicians/:id`\n\n**Variables:** `baseUrl`, `technicianProfileId`.\n\n**Successful status:** 200."
+                "description": "Use technicianProfileId, not technicianId. Shift end must be later than shift start.\n\nClient 23 Dec 2026: `kind` = TECHNICIAN or INSTALLER. Automatic assignment gives installation jobs to installers (to technicians while the company has no installer) and every other visit to technicians.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /technicians/:id`\n\n**Variables:** `baseUrl`, `technicianProfileId`.\n\n**Successful status:** 200."
               },
               "response": [
                 {
@@ -6214,7 +6214,7 @@
                 }
               }
             },
-            "description": "Create Plan.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /plans`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201.\n\n**Saved after success:** `planId`."
+            "description": "Create Plan.\n\nClient 23 Dec 2026: `instalmentPrice` (net yearly price when paid in instalments, 0 = not offered). `visitCalendar` rows take `fromMonth`/`toMonth` (1-12); every period with visits needs its months (or month names in its label) and no month may be in two periods (422). The visits are booked from this calendar when the plan is paid.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /plans`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 201.\n\n**Saved after success:** `planId`."
           },
           "response": [
             {
@@ -6308,7 +6308,7 @@
                 }
               }
             },
-            "description": "Update Plan.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /plans/:id`\n\n**Variables:** `baseUrl`, `planId`.\n\n**Successful status:** 200."
+            "description": "Update Plan.\n\nClient 23 Dec 2026: `instalmentPrice` (net yearly price when paid in instalments, 0 = not offered). `visitCalendar` rows take `fromMonth`/`toMonth` (1-12); every period with visits needs its months (or month names in its label) and no month may be in two periods (422). The visits are booked from this calendar when the plan is paid.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /plans/:id`\n\n**Variables:** `baseUrl`, `planId`.\n\n**Successful status:** 200."
           },
           "response": [
             {
@@ -7450,7 +7450,7 @@
                     }
                   }
                 },
-                "description": "\"What are we charging?\" Lines with optional details, VAT (default 21%), valid for 7/14/30/60 days (validForDays) or an explicit validUntil, \"Can start on\" (proposedStartAt) and preferred time. For installation quotes set planId. \"send\": true sends immediately; otherwise the quote is saved for later (DRAFT).\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /quotes/:quoteId/price`\n\n**Variables:** `baseUrl`, `quoteId`, `scheduledAt`.\n\n**Successful status:** 200."
+                "description": "\"What are we charging?\" Lines with optional details, VAT (default 21%), valid for 7/14/30/60 days (validForDays) or an explicit validUntil, \"Can start on\" (proposedStartAt) and preferred time. For installation quotes set planId. \"send\": true sends immediately; otherwise the quote is saved for later (DRAFT).\n\nClient 23 Dec 2026: `paymentPlan` SINGLE (default) or INSTALMENTS (plan quotes only, else 422). In instalments the response carries `instalments` [{number, percent, amount, net}]: 50 % when signing, then 5 monthly payments (setting `instalmentPolicy`); the plan line usually takes the plan's `instalmentPrice`.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /quotes/:quoteId/price`\n\n**Variables:** `baseUrl`, `quoteId`, `scheduledAt`.\n\n**Successful status:** 200."
               },
               "response": [
                 {
@@ -8720,7 +8720,7 @@
                     }
                   }
                 },
-                "description": "Office only. Body contractId is the previous active/expired contract; successful response saves the NEW contractId.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /contracts/renewals`\n\n**Variables:** `baseUrl`, `contractId`.\n\n**Successful status:** 201.\n\n**Saved after success:** `contractId`."
+                "description": "Office only. Body contractId is the previous active/expired contract; successful response saves the NEW contractId.\n\nClient 23 Dec 2026: the customer may change plan for the second year (`planId`); `paymentPlan` SINGLE or INSTALMENTS splits `total` (with VAT) into the instalment payments.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /contracts/renewals`\n\n**Variables:** `baseUrl`, `contractId`.\n\n**Successful status:** 201.\n\n**Saved after success:** `contractId`."
               },
               "response": [
                 {
@@ -8814,7 +8814,7 @@
                     }
                   }
                 },
-                "description": "Back Office \"Create New Contract\": customer, pool, plan (annual value and visits/year default from the plan), start/end, expected signer and title, internal notes. The customer signs it in the portal; signing issues the invoice.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /contracts`\n\n**Variables:** `baseUrl`, `customerId`, `poolId`, `planId`.\n\n**Successful status:** 201.\n\n**Saved after success:** `contractId`."
+                "description": "Back Office \"Create New Contract\": customer, pool, plan (annual value and visits/year default from the plan), start/end, expected signer and title, internal notes. The customer signs it in the portal; signing issues the invoice.\n\nClient 23 Dec 2026: `paymentPlan` SINGLE or INSTALMENTS. Without `annualValue` the yearly value is the plan price (its instalment price in instalments) plus VAT.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `POST /contracts`\n\n**Variables:** `baseUrl`, `customerId`, `poolId`, `planId`.\n\n**Successful status:** 201.\n\n**Saved after success:** `contractId`."
               },
               "response": [
                 {
@@ -13356,6 +13356,163 @@
                       "  const result = pm.response.json();",
                       "  { const value = \"data.visit._id\".split('.').reduce((value, key) => value?.[key], result); if (value) pm.environment.set('visitId', value); }",
                       "}"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Warranty",
+          "description": "Warranty tab (client, 23 December 2026): anyone with access to a pool (customer, technician, installer, office) opens a claim for a failed machine, with what happened and photos (upload them first with POST /uploads). The machine model, serial number and warranty end (3 years from installation, setting `warrantyPolicy`) are copied onto the claim. The office reviews and decides.",
+          "item": [
+            {
+              "name": "List Warranty Claims",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/warranty-claims?tab=open&page=1&limit=20",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "warranty-claims?tab=open&page=1&limit=20"
+                  ]
+                },
+                "description": "Customers see their own claims, technicians the claims they opened or on pools they visit, the office all. Filters: `tab` (open|closed), `status` (comma list: OPEN, IN_REVIEW, APPROVED, REJECTED, RESOLVED), `poolId`, `customerId` (office), `equipmentId`, `searchTerm` (number, machine, model, serial, pool name). `meta.counts` gives the count per status.\n\n**Access:** any signed-in role.\n\n**Endpoint:** `GET /warranty-claims?tab=open&page=1&limit=20`\n\n**Variables:** `baseUrl`.\n\n**Successful status:** 200."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('List Warranty Claims: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Open Warranty Claim",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/warranty-claims",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "warranty-claims"
+                  ]
+                },
+                "description": "Opens a claim. Give `equipmentId` (a machine of the pool) or, for a machine not on the system, `machine` (and optionally `model`, `serialNumber`). 409 `CLAIM_OPEN` if that machine already has an open claim. The machine is marked \"repair needed\" and the office is notified.\n\n**Access:** any signed-in role with access to the pool.\n\n**Endpoint:** `POST /warranty-claims`\n\n**Variables:** `baseUrl`, `poolId`, `equipmentId`.\n\n**Successful status:** 201.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"poolId\": \"{{poolId}}\",\n  \"equipmentId\": \"{{equipmentId}}\",\n  \"description\": \"El generador de ozono no enciende\",\n  \"photos\": [\n    \"{{uploadedFileUrl}}\"\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Open Warranty Claim: expected status', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                      "if (pm.response.code === 201) pm.environment.set('warrantyClaimId', pm.response.json().data._id);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Warranty Claim Details",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/warranty-claims/{{warrantyClaimId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "warranty-claims",
+                    "{{warrantyClaimId}}"
+                  ]
+                },
+                "description": "The claim with its pool, customer, machine, linked visit and the history of decisions (`events`).\n\n**Access:** the claim's customer, its technicians, office.\n\n**Endpoint:** `GET /warranty-claims/:id`\n\n**Variables:** `baseUrl`, `warrantyClaimId`.\n\n**Successful status:** 200."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Warranty Claim Details: expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Decide Warranty Claim (office)",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/warranty-claims/{{warrantyClaimId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "warranty-claims",
+                    "{{warrantyClaimId}}"
+                  ]
+                },
+                "description": "Office decision. `status`: OPEN -> IN_REVIEW | APPROVED | REJECTED; IN_REVIEW -> APPROVED | REJECTED; APPROVED -> RESOLVED | REJECTED; REJECTED -> IN_REVIEW. REJECTED needs a `note` (why it is not covered); RESOLVED needs a `resolution`. `visitId` links the repair visit (same pool; null unlinks). The customer (and a technician who opened it) is notified of each decision.\n\n**Access:** ADMIN, MANAGER, BACK_OFFICE.\n\n**Endpoint:** `PATCH /warranty-claims/:id`\n\n**Variables:** `baseUrl`, `warrantyClaimId`.\n\n**Successful status:** 200.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"status\": \"APPROVED\",\n  \"note\": \"Covered by the 3-year warranty\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Decide Warranty Claim (office): expected status', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                     ]
                   }
                 }

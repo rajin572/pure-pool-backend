@@ -83,6 +83,8 @@ const draftReport = {
 };
 const review = { approve: z.boolean(), reason: z.string().max(3000).optional() };
 const tech = {
+  // Installer: installation jobs only; technician: the regular visits (client 23 Dec 2026).
+  kind: z.enum(['TECHNICIAN', 'INSTALLER']).optional(),
   jobTitle: z.string().max(120).optional(),
   specialties: z.array(text).max(50).optional(),
   area: z.string().optional(),
@@ -163,6 +165,7 @@ const plan = {
   name: text.max(80),
   description: z.string().max(1000).optional(),
   annualPrice: money,
+  instalmentPrice: money.optional(),
   visitFrequency: z.enum(['WEEKLY', 'FORTNIGHTLY']).optional(),
   visitsPerYear: z.number().int().min(0).max(366).optional(),
   priorityResponse: z.boolean().optional(),
@@ -171,7 +174,16 @@ const plan = {
   active: z.boolean().optional(),
   tagline: z.string().max(120).optional(),
   visitCalendar: z
-    .array(z.object({ period: text.max(60), visits: z.number().int().min(0).max(366) }).strict())
+    .array(
+      z
+        .object({
+          period: text.max(60),
+          visits: z.number().int().min(0).max(366),
+          fromMonth: z.number().int().min(1).max(12).optional(),
+          toMonth: z.number().int().min(1).max(12).optional(),
+        })
+        .strict(),
+    )
     .max(12)
     .optional(),
   extraClauses: z
@@ -237,6 +249,7 @@ const shapes = {
     proposedStartAt: dateOrDay.optional(),
     preferredStartTime: time.optional(),
     planId: id.optional(),
+    paymentPlan: z.enum(['SINGLE', 'INSTALMENTS']).optional(),
     title: z.string().max(200).optional(),
     message: z.string().max(8000).optional(),
     send: z.boolean().optional(),
@@ -254,6 +267,7 @@ const shapes = {
     previousContractId: id,
     planId: id.optional(),
     total: positive,
+    paymentPlan: z.enum(['SINGLE', 'INSTALMENTS']).optional(),
     visitsIncluded: z.number().int().nonnegative().optional(),
     terms: z.string().max(20000).optional(),
   },
@@ -263,6 +277,7 @@ const shapes = {
     planId: id,
     kind: z.enum(['INSTALLATION', 'RENEWAL']).optional(),
     annualValue: positive.optional(),
+    paymentPlan: z.enum(['SINGLE', 'INSTALMENTS']).optional(),
     visitsIncluded: z.number().int().nonnegative().max(366).optional(),
     startsAt: dateOrDay.optional(),
     endsAt: dateOrDay.optional(),

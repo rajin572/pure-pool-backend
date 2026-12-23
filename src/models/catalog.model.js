@@ -4,6 +4,9 @@ export const Plan = create('Plan', {
   name: str(true),
   code: { ...str(true), unique: true },
   annualPrice: money,
+  // Net yearly price when paid in instalments ("Pagos fraccionados", client 23 Dec 2026); 0 = the
+  // plan is not offered in instalments.
+  instalmentPrice: money,
   currency: { type: String, default: 'EUR' },
   description: String,
   visitFrequency: state(['WEEKLY', 'FORTNIGHTLY', 'CUSTOM'], 'WEEKLY'),
@@ -15,7 +18,11 @@ export const Plan = create('Plan', {
   version: { type: Number, default: 1 },
   // Terms page of the quote PDF (client document, 22 December 2026).
   tagline: String,
-  visitCalendar: [{ _id: false, period: String, visits: Number }],
+  // Months are 1-12; a period may wrap the year end (e.g. 11 -> 2). Visits are spread evenly inside
+  // each period when the plan is paid (client 23 Dec 2026).
+  visitCalendar: [
+    { _id: false, period: String, visits: Number, fromMonth: Number, toMonth: Number },
+  ],
   extraClauses: [{ _id: false, title: String, text: String }],
   // Cost side (Prices and services > Costs): own cost per sale, net of VAT, besides the
   // stock equipment below, which is costed at its average purchase price. Office only: never

@@ -9,7 +9,16 @@ export const Invoice = create(
     contractId: ref('Contract'),
     quoteId: ref('Quote'),
     kind: state(
-      ['INSTALLATION', 'REPAIR', 'REPAIR_DEPOSIT', 'REPAIR_BALANCE', 'EXTRA', 'RENEWAL', 'MANUAL'],
+      [
+        'INSTALLATION',
+        'REPAIR',
+        'REPAIR_DEPOSIT',
+        'REPAIR_BALANCE',
+        'EXTRA',
+        'RENEWAL',
+        'INSTALMENT',
+        'MANUAL',
+      ],
       'MANUAL',
     ),
     status: state(['DRAFT', 'ISSUED', 'PAID', 'VOID'], 'DRAFT'),
@@ -35,6 +44,9 @@ export const Invoice = create(
     billingCycle: state(['ONE_TIME', 'ANNUAL', 'MONTHLY'], 'ONE_TIME'),
     nextBillingAt: Date,
     installment: state(['FULL', 'DEPOSIT', 'BALANCE'], 'FULL'),
+    // A plan paid in instalments: "payment 2 of 6".
+    instalmentNumber: Number,
+    instalmentCount: Number,
     paymentProviderRef: String,
     paidAmount: money,
     notes: String,

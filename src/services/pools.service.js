@@ -24,9 +24,7 @@ import { waterRanges, evaluateReadings, readingKey } from './shared/water.js';
 import { queryPage } from '../utils/pagination.js';
 import { sumLines } from '../utils/money.js';
 import { nextNumber } from './shared/sequence.js';
-import { generateVisits } from './scheduling.service.js';
-import { localDateISO, localToUtc, addCalendarDays } from '../utils/time.js';
-import { env } from '../config/env.js';
+import { replaceSchedule } from './scheduling.service.js';
 
 const POOL_FIELDS = [
   'name',
@@ -390,82 +388,13 @@ export const setVisitSlot = async (context) => {
     contract.endsAt &&
     (current.weekDay !== weekDay || current.startTime !== startTime);
   if (movable) {
-    const from = localToUtc(
-      addCalendarDays(localDateISO(new Date(), env.timezone), 1),
-      '00:00',
-      env.timezone,
+    const result = await replaceSchedule(
+      current,
+      { weekDay, startTime },
+      'Weekly visit day changed',
     );
-    const termEnd = current.endDate || p.maintenanceEndAt || contract.endsAt;
-    // Claim the schedule: of two changes at the same moment, only one moves the visits.
-    const claimed = await Schedule.findOneAndUpdate(
-      { _id: current._id, active: true },
-      { $set: { active: false, endDate: from } },
-      { new: true },
-    );
-    if (!claimed) throw new AppError(409, 'The visit day is being changed; try again');
-    const toCancel = await Visit.find({
-      scheduleId: current._id,
-      scheduledAt: { $gte: from },
-      status: { $in: ['SCHEDULED', 'ASSIGNED'] },
-    })
-      .select('_id status')
-      .lean();
-    const now = new Date();
-    await Visit.updateMany(
-      { _id: { $in: toCancel.map((v) => v._id) } },
-      {
-        $set: {
-          status: 'CANCELLED',
-          cancelReason: 'Weekly visit day changed',
-          cancelReasonCode: 'RESCHEDULING',
-          cancelledAt: now,
-          lastStatusAt: now,
-        },
-      },
-    );
-    let next = null;
-    try {
-      next = await Schedule.create({
-        poolId: p.id,
-        contractId: current.contractId,
-        planId: current.planId,
-        technicianId: current.technicianId || p.primaryTechnicianId,
-        frequency: current.frequency,
-        weekDay,
-        startTime,
-        startDate: from,
-        endDate: termEnd,
-        serviceMinutes: current.serviceMinutes,
-      });
-      // The whole rest of the term, as activation does (the worker may be switched off).
-      const generated = await generateVisits(next, 366);
-      moved = { cancelled: toCancel.length, created: generated.created ?? 0 };
-    } catch (error) {
-      // Put everything back as it was: the old schedule and its visits.
-      if (next) {
-        await Visit.deleteMany({
-          scheduleId: next._id,
-          status: { $in: ['SCHEDULED', 'ASSIGNED'] },
-        });
-        await Schedule.deleteOne({ _id: next._id });
-      }
-      for (const status of ['SCHEDULED', 'ASSIGNED']) {
-        const ids = toCancel.filter((v) => v.status === status).map((v) => v._id);
-        if (ids.length)
-          await Visit.updateMany(
-            { _id: { $in: ids } },
-            {
-              $set: { status, lastStatusAt: now },
-              $unset: { cancelReason: 1, cancelReasonCode: 1, cancelledAt: 1 },
-            },
-          );
-      }
-      await Schedule.updateOne(
-        { _id: current._id },
-        { $set: { active: true, endDate: current.endDate ?? null } },
-      );
-      throw error;
-    }
+    moved = { cancelled: result.cancelled, created: result.created };
+    const next = result.schedule;
     p.scheduleId = next.id;
     if (current.technicianId)
       await notify(
@@ -647,11 +576,16 @@ export const reviewCorrection = async (context) => {
   return { data: { ...c.toObject(), priceAdjustmentQuote: adjustment } };
 };
 
-const warrantyEnd = (body) => {
+// Without a date or a number of years, the company warranty (3 years, client 23 Dec 2026) applies
+// only to a machine the company installs: one added during an installation job. A customer's own
+// older equipment recorded later gets no warranty unless one is given.
+const warrantyEnd = async (body, { useDefault = false } = {}) => {
   if (body.warrantyEndsAt) return body.warrantyEndsAt;
-  if (body.warrantyYears) {
+  const years =
+    body.warrantyYears ?? (useDefault ? (await getPolicy('warrantyPolicy')).years : undefined);
+  if (years) {
     const d = new Date(body.installedAt || Date.now());
-    d.setUTCFullYear(d.getUTCFullYear() + Number(body.warrantyYears));
+    d.setUTCFullYear(d.getUTCFullYear() + Number(years));
     return d;
   }
   return undefined;
@@ -675,6 +609,7 @@ export const addEquipment = async (context) => {
     !(await Equipment.exists({ _id: context.body.replacedFromId, poolId: p.id }))
   )
     throw new AppError(422, 'Replaced equipment must belong to pool');
+  const installedAt = context.body.installedAt || new Date();
   const e = await Equipment.create({
     ...pick(context.body, [
       'poolId',
@@ -687,8 +622,11 @@ export const addEquipment = async (context) => {
       'notes',
       'replacedFromId',
     ]),
-    installedAt: context.body.installedAt || new Date(),
-    warrantyEndsAt: warrantyEnd(context.body),
+    installedAt,
+    warrantyEndsAt: await warrantyEnd(
+      { ...context.body, installedAt },
+      { useDefault: visit?.type === 'INSTALLATION' },
+    ),
     addedByVisitId: visit?.id,
   });
   await audit(context.user, 'EQUIPMENT_CREATE', 'Equipment', e.id);
@@ -714,7 +652,7 @@ export const replaceEquipment = async (context) => {
     model: context.body.model,
     serialNumber: context.body.serialNumber,
     installedAt: context.body.installedAt || new Date(),
-    warrantyEndsAt: warrantyEnd(context.body),
+    warrantyEndsAt: await warrantyEnd(context.body),
     notes: context.body.notes,
     replacedFromId: old.id,
     addedByVisitId: visit?.id,
@@ -757,7 +695,7 @@ export const updateEquipment = async (context) => {
       'notes',
     ]),
   );
-  const end = warrantyEnd({
+  const end = await warrantyEnd({
     ...context.body,
     installedAt: context.body.installedAt || e.installedAt,
   });

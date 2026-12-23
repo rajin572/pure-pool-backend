@@ -69,6 +69,10 @@ export const Equipment = create('Equipment', {
   replacedFromId: ref('Equipment'),
   replacedAt: Date,
   addedByVisitId: ref('Visit'),
+  // A machine sold with a plan (ozone generator, pH pump): listed when the plan is paid, completed
+  // by the installer (model, serial number); its warranty starts with the installation.
+  contractId: ref('Contract'),
+  stockItemId: ref('StockItem'),
   notes: String,
 });
 

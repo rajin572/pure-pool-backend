@@ -178,7 +178,15 @@ export const logout = async (context) => {
   return { data: { message: 'Logged out' } };
 };
 
-export const me = async (context) => ({ data: sanitize(context.user) });
+export const me = async (context) => {
+  const data = sanitize(context.user);
+  // Technician app: installers and technicians share the app; it shows which one this is.
+  if (context.user.role === 'TECHNICIAN') {
+    const profile = await TechnicianProfile.findOne({ userId: context.user._id }).select('kind');
+    return { data: { ...data, technicianKind: profile?.kind || 'TECHNICIAN' } };
+  }
+  return { data };
+};
 
 export const updateMe = async (context) => {
   // Technician app: email and phone are managed by the office ("contact Support").
@@ -634,6 +642,7 @@ export const createTechnician = async (context) => {
       employeeCode: context.body.employeeCode || (await nextEmployeeCode()),
       startDate: context.body.startDate || new Date(),
       ...pick(context.body, [
+        'kind',
         'jobTitle',
         'specialties',
         'area',
@@ -680,6 +689,7 @@ export const updateTechnician = async (context) => {
   Object.assign(
     p,
     pick(context.body, [
+      'kind',
       'jobTitle',
       'specialties',
       'area',

@@ -97,6 +97,10 @@ export const Quote = create(
     ),
     message: String,
     planId: ref('Plan'),
+    // How the customer pays a plan: at once, or 50 % then monthly instalments (client 23 Dec 2026).
+    paymentPlan: state(['SINGLE', 'INSTALMENTS'], 'SINGLE'),
+    // The payments the customer accepts (set when the quote is priced in instalments).
+    instalments: [{ _id: false, number: Number, percent: Number, amount: Number, net: Number }],
     contractId: ref('Contract'),
     invoiceId: ref('Invoice'),
   },
@@ -137,6 +141,21 @@ export const Contract = create(
     visitsIncluded: Number,
     invoiceId: ref('Invoice'),
     billingCycle: state(['ONE_TIME', 'ANNUAL'], 'ONE_TIME'),
+    paymentPlan: state(['SINGLE', 'INSTALMENTS'], 'SINGLE'),
+    // Every payment of a plan paid in instalments. The first is invoiced at signing; the others get
+    // their due dates when the first is paid and are invoiced shortly before they are due.
+    instalments: [
+      {
+        _id: false,
+        number: Number,
+        percent: Number,
+        amount: Number,
+        net: Number,
+        dueAt: Date,
+        invoiceId: ref('Invoice'),
+        issuedAt: Date,
+      },
+    ],
     nextBillingAt: Date,
     renewalReminderSentAt: Date,
     expiredAt: Date,

@@ -9,6 +9,7 @@ import {
   localDayBounds,
   addCalendarDays,
 } from '../utils/time.js';
+import { calendarDays } from '../utils/visit-calendar.js';
 const madridDay = (date) =>
   new Intl.DateTimeFormat('en-US', { timeZone: env.timezone, weekday: 'short' }).format(date);
 const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -168,6 +169,10 @@ export function nearestSequence(stops) {
 }
 export async function autoAssign(visits) {
   const profiles = await TechnicianProfile.find({ active: true, unavailable: false });
+  // Installers (client 23 Dec 2026) take the installation jobs; technicians the regular visits.
+  // A company with no installer yet keeps sending installations to its technicians.
+  const installers = profiles.filter((p) => p.kind === 'INSTALLER');
+  const technicians = profiles.filter((p) => p.kind !== 'INSTALLER');
   const results = [];
   for (const visit of visits) {
     if (visit.technicianId) {
@@ -182,7 +187,8 @@ export async function autoAssign(visits) {
         .map((r) => String(r.fromTechnicianId)),
     );
     const all = [];
-    for (const profile of profiles) {
+    const team = visit.type === 'INSTALLATION' && installers.length ? installers : technicians;
+    for (const profile of team) {
       if (excluded.has(String(profile.userId))) continue;
       if (!hasShift(profile, visit.scheduledAt, visit.plannedDurationMinutes)) continue;
       let current;
@@ -249,18 +255,66 @@ export async function autoAssign(visits) {
   }
   return results;
 }
+/**
+ * The technician who will look after a pool on its weekday and time ("same technician, same day
+ * each week"): a technician (not an installer) who works that day and hour, with the fewest pools,
+ * then the nearest. Null when nobody fits; the visits are then assigned one by one.
+ */
+export async function pickPrimaryTechnician(pool, weekDay, startTime, serviceMinutes = 60) {
+  const profiles = await TechnicianProfile.find({
+    active: true,
+    unavailable: false,
+    kind: { $ne: 'INSTALLER' },
+    workingDays: weekDay,
+  });
+  const [h, m] = String(startTime || '09:00')
+    .split(':')
+    .map(Number);
+  const endMinutes = h * 60 + m + serviceMinutes;
+  const finish = `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`;
+  const fitting = profiles.filter((p) => p.shiftStart <= startTime && finish <= p.shiftEnd);
+  if (!fitting.length) return null;
+  const approved = new Set(
+    (
+      await User.find({
+        _id: { $in: fitting.map((p) => p.userId) },
+        role: 'TECHNICIAN',
+        accountStatus: 'APPROVED',
+      }).select('_id')
+    ).map((u) => String(u._id)),
+  );
+  const property = await mongoose.model('Property').findById(pool.propertyId).select('location');
+  const ranked = [];
+  for (const p of fitting) {
+    if (!approved.has(String(p.userId))) continue;
+    const load = await Pool.countDocuments({ primaryTechnicianId: p.userId });
+    const distance = distanceKm(property?.location, p.baseLocation);
+    ranked.push({ id: p.userId, load, distance: Number.isFinite(distance) ? distance : 99999 });
+  }
+  ranked.sort((a, b) => a.load - b.load || a.distance - b.distance);
+  return ranked[0]?.id || null;
+}
+
 // Idempotent generation from active schedules; future horizon bounded to prevent runaway bulk creation.
 export async function generateVisits(schedule, horizonDays = 30) {
   if (!schedule.active) return { created: 0 };
   if (!Number.isInteger(horizonDays) || horizonDays > 366 || horizonDays < 1)
     throw new AppError(400, 'horizonDays must be 1..366');
   const pool = await Pool.findById(schedule.poolId);
-  if (!pool?.maintenanceActive) return { created: 0, reason: 'Maintenance inactive' };
   const contract = await Contract.findById(schedule.contractId);
   if (!contract || contract.status !== 'ACTIVE') return { created: 0, reason: 'Contract inactive' };
+  // Visits are booked as soon as the plan is paid (client 23 Dec 2026); after the installation, the
+  // pool's maintenance switch decides.
+  const bookedAtPayment =
+    contract.kind === 'INSTALLATION' &&
+    !!contract.paymentConfirmedAt &&
+    !contract.installationCompletedAt;
+  if (!pool || (!pool.maintenanceActive && !bookedAtPayment))
+    return { created: 0, reason: 'Maintenance inactive' };
   if (String(contract.poolId) !== String(pool.id))
     throw new AppError(409, 'Schedule contract does not cover pool');
-  if (schedule.frequency === 'CUSTOM')
+  const calendar = schedule.calendar?.length ? schedule.calendar : null;
+  if (schedule.frequency === 'CUSTOM' && !calendar)
     throw new AppError(422, 'Custom recurrence requires an explicit supported frequency');
   if (!Number.isInteger(schedule.weekDay) || schedule.weekDay < 0 || schedule.weekDay > 6)
     throw new AppError(422, 'Valid schedule weekday required');
@@ -283,13 +337,44 @@ export async function generateVisits(schedule, horizonDays = 30) {
   const startISO = localDateISO(startAt, env.timezone),
     anchorISO = localDateISO(schedule.startDate || startAt, env.timezone);
   const anchor = new Date(`${anchorISO}T00:00:00Z`).getTime();
+  let days;
+  if (calendar) {
+    // The whole term's days, from the same inputs every time; only those in the window are made.
+    // The schedule's own end, so a later change of the contract never reshuffles the days
+    // (a term change rebuilds the schedule instead).
+    const termEnd = new Date(schedule.endDate || contract.endsAt);
+    days = calendarDays({
+      calendar,
+      fromISO: localDateISO(schedule.calendarFrom || schedule.startDate || startAt, env.timezone),
+      toISO: localDateISO(termEnd, env.timezone),
+      weekDay: schedule.weekDay,
+    });
+  } else {
+    days = [];
+    for (let n = 0; n <= horizonDays + 1; n++) {
+      const day = addCalendarDays(startISO, n);
+      const date = new Date(`${day}T12:00:00Z`);
+      if (date.getUTCDay() !== schedule.weekDay) continue;
+      const dayDiff = Math.round((new Date(`${day}T00:00:00Z`).getTime() - anchor) / 86400000);
+      if (schedule.frequency === 'FORTNIGHTLY' && Math.floor(dayDiff / 7) % 2 !== 0) continue;
+      days.push(day);
+    }
+  }
+  // Slots already used: a visit moved to another day or time keeps its old slot taken.
+  const taken = new Set();
+  for (const v of await Visit.find({ scheduleId: schedule.id })
+    .select('scheduledAt slotAt rescheduledFrom replans.fromScheduledAt')
+    .lean()) {
+    for (const t of [
+      v.scheduledAt,
+      v.slotAt,
+      v.rescheduledFrom,
+      ...(v.replans || []).map((r) => r.fromScheduledAt),
+    ])
+      if (t) taken.add(new Date(t).getTime());
+  }
   let created = 0;
-  for (let n = 0; n <= horizonDays + 1; n++) {
-    const day = addCalendarDays(startISO, n);
-    const date = new Date(`${day}T12:00:00Z`);
-    if (date.getUTCDay() !== schedule.weekDay) continue;
-    const dayDiff = Math.round((new Date(`${day}T00:00:00Z`).getTime() - anchor) / 86400000);
-    if (schedule.frequency === 'FORTNIGHTLY' && Math.floor(dayDiff / 7) % 2 !== 0) continue;
+  for (const day of days) {
     let visitAt;
     try {
       visitAt = localToUtc(day, schedule.startTime || '09:00', env.timezone);
@@ -297,6 +382,7 @@ export async function generateVisits(schedule, horizonDays = 30) {
       continue;
     }
     if (visitAt < startAt || visitAt > endAt) continue;
+    if (taken.has(visitAt.getTime())) continue;
     const result = await Visit.updateOne(
       { scheduleId: schedule.id, scheduledAt: visitAt },
       {
@@ -306,6 +392,7 @@ export async function generateVisits(schedule, horizonDays = 30) {
           contractId: contract.id,
           type: 'MAINTENANCE',
           scheduledAt: visitAt,
+          slotAt: visitAt,
           plannedDurationMinutes: schedule.serviceMinutes,
           status: 'SCHEDULED',
           assignmentSource: 'MANUAL',
@@ -329,4 +416,120 @@ export async function generateVisits(schedule, horizonDays = 30) {
     }
   }
   return { created };
+}
+
+/**
+ * Moves the rest of a term to new settings (another weekday or time, or a new first day after the
+ * installation moved). From tomorrow on, visits that have not started are cancelled and the rest of
+ * the term is booked again on a new schedule; the technician stays. Everything is put back if it fails.
+ */
+export async function replaceSchedule(current, changes, cancelReason, { cancelAll = false } = {}) {
+  const contract = await Contract.findById(current.contractId);
+  if (!contract?.endsAt) throw new AppError(409, 'Contract term missing');
+  const from = localToUtc(
+    addCalendarDays(localDateISO(new Date(), env.timezone), 1),
+    '00:00',
+    env.timezone,
+  );
+  const pool = await Pool.findById(current.poolId).select('maintenanceEndAt primaryTechnicianId');
+  const termEnd = changes.endDate || current.endDate || pool?.maintenanceEndAt || contract.endsAt;
+  // Claim the schedule: of two changes at the same moment, only one moves the visits.
+  const claimed = await Schedule.findOneAndUpdate(
+    { _id: current._id, active: true },
+    { $set: { active: false, endDate: from } },
+    { new: true },
+  );
+  if (!claimed) throw new AppError(409, 'The visits are being changed; try again');
+  // `cancelAll`: also the not-started visits before tomorrow (e.g. before an installation that
+  // has not happened yet).
+  const toCancel = await Visit.find({
+    scheduleId: current._id,
+    ...(cancelAll ? {} : { scheduledAt: { $gte: from } }),
+    status: { $in: ['SCHEDULED', 'ASSIGNED'] },
+  })
+    .select('_id status')
+    .lean();
+  const now = new Date();
+  await Visit.updateMany(
+    { _id: { $in: toCancel.map((v) => v._id) } },
+    {
+      $set: {
+        status: 'CANCELLED',
+        cancelReason,
+        cancelReasonCode: 'RESCHEDULING',
+        cancelledAt: now,
+        lastStatusAt: now,
+      },
+    },
+  );
+  let next = null;
+  try {
+    const firstDay =
+      changes.calendarFrom ||
+      changes.startDate ||
+      current.calendarFrom ||
+      current.startDate ||
+      from;
+    next = await Schedule.create({
+      poolId: current.poolId,
+      contractId: current.contractId,
+      planId: current.planId,
+      technicianId: current.technicianId || pool?.primaryTechnicianId,
+      frequency: current.frequency,
+      weekDay: current.weekDay,
+      startTime: current.startTime,
+      serviceMinutes: current.serviceMinutes,
+      ...(current.calendar?.length ? { calendar: current.calendar, calendarFrom: firstDay } : {}),
+      ...changes,
+      startDate: new Date(Math.max(from.getTime(), new Date(firstDay).getTime())),
+      endDate: termEnd,
+    });
+    // The whole rest of the term, as activation does (the worker may be switched off).
+    const generated = await generateVisits(next, 366);
+    await Pool.updateOne({ _id: current.poolId }, { $set: { scheduleId: next._id } });
+    return { schedule: next, cancelled: toCancel.length, created: generated.created ?? 0 };
+  } catch (error) {
+    if (next) {
+      await Visit.deleteMany({ scheduleId: next._id, status: { $in: ['SCHEDULED', 'ASSIGNED'] } });
+      await Schedule.deleteOne({ _id: next._id });
+    }
+    for (const status of ['SCHEDULED', 'ASSIGNED']) {
+      const ids = toCancel.filter((v) => v.status === status).map((v) => v._id);
+      if (ids.length)
+        await Visit.updateMany(
+          { _id: { $in: ids } },
+          {
+            $set: { status, lastStatusAt: now },
+            $unset: { cancelReason: 1, cancelReasonCode: 1, cancelledAt: 1 },
+          },
+        );
+    }
+    await Schedule.updateOne(
+      { _id: current._id },
+      { $set: { active: true, endDate: current.endDate ?? null } },
+    );
+    throw error;
+  }
+}
+
+/**
+ * The office changed the contract's dates before the installation: the visits booked at payment
+ * follow the new term (none before its start, none after its end).
+ */
+export async function realignScheduleToTerm(contract) {
+  const current = await Schedule.findOne({ contractId: contract._id, active: true });
+  if (!current || !contract.startsAt || !contract.endsAt) return null;
+  const startDay = localToUtc(localDateISO(contract.startsAt, env.timezone), '00:00', env.timezone);
+  const calendar = current.calendar?.length;
+  const base = calendar ? current.calendarFrom : current.startDate;
+  const firstDay = new Date(Math.max(base ? new Date(base).getTime() : 0, startDay.getTime()));
+  return replaceSchedule(
+    current,
+    {
+      endDate: contract.endsAt,
+      ...(calendar ? { calendarFrom: firstDay } : { startDate: firstDay }),
+    },
+    'Contract dates changed',
+    { cancelAll: true },
+  );
 }

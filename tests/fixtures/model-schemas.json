@@ -314,6 +314,43 @@
         "enum": ["ONE_TIME", "ANNUAL"],
         "default": "ONE_TIME"
       },
+      "paymentPlan": {
+        "type": {
+          "typeName": "String"
+        },
+        "enum": ["SINGLE", "INSTALMENTS"],
+        "default": "SINGLE"
+      },
+      "instalments": [
+        {
+          "_id": false,
+          "number": {
+            "typeName": "Number"
+          },
+          "percent": {
+            "typeName": "Number"
+          },
+          "amount": {
+            "typeName": "Number"
+          },
+          "net": {
+            "typeName": "Number"
+          },
+          "dueAt": {
+            "typeName": "Date"
+          },
+          "invoiceId": {
+            "type": {
+              "typeName": "SchemaObjectId"
+            },
+            "ref": "Invoice",
+            "required": false
+          },
+          "issuedAt": {
+            "typeName": "Date"
+          }
+        }
+      ],
       "nextBillingAt": {
         "typeName": "Date"
       },
@@ -664,6 +701,20 @@
         "ref": "Visit",
         "required": false
       },
+      "contractId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "Contract",
+        "required": false
+      },
+      "stockItemId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "StockItem",
+        "required": false
+      },
       "notes": {
         "typeName": "String"
       }
@@ -914,6 +965,7 @@
           "REPAIR_BALANCE",
           "EXTRA",
           "RENEWAL",
+          "INSTALMENT",
           "MANUAL"
         ],
         "default": "MANUAL"
@@ -1008,6 +1060,12 @@
         },
         "enum": ["FULL", "DEPOSIT", "BALANCE"],
         "default": "FULL"
+      },
+      "instalmentNumber": {
+        "typeName": "Number"
+      },
+      "instalmentCount": {
+        "typeName": "Number"
       },
       "paymentProviderRef": {
         "typeName": "String"
@@ -1565,6 +1623,13 @@
         "min": 0,
         "default": 0
       },
+      "instalmentPrice": {
+        "type": {
+          "typeName": "Number"
+        },
+        "min": 0,
+        "default": 0
+      },
       "currency": {
         "type": {
           "typeName": "String"
@@ -1629,6 +1694,12 @@
             "typeName": "String"
           },
           "visits": {
+            "typeName": "Number"
+          },
+          "fromMonth": {
+            "typeName": "Number"
+          },
+          "toMonth": {
             "typeName": "Number"
           }
         }
@@ -2354,6 +2425,30 @@
         "ref": "Plan",
         "required": false
       },
+      "paymentPlan": {
+        "type": {
+          "typeName": "String"
+        },
+        "enum": ["SINGLE", "INSTALMENTS"],
+        "default": "SINGLE"
+      },
+      "instalments": [
+        {
+          "_id": false,
+          "number": {
+            "typeName": "Number"
+          },
+          "percent": {
+            "typeName": "Number"
+          },
+          "amount": {
+            "typeName": "Number"
+          },
+          "net": {
+            "typeName": "Number"
+          }
+        }
+      ],
       "contractId": {
         "type": {
           "typeName": "SchemaObjectId"
@@ -2461,6 +2556,23 @@
         "typeName": "Date"
       },
       "endDate": {
+        "typeName": "Date"
+      },
+      "calendar": [
+        {
+          "_id": false,
+          "fromMonth": {
+            "typeName": "Number"
+          },
+          "toMonth": {
+            "typeName": "Number"
+          },
+          "visits": {
+            "typeName": "Number"
+          }
+        }
+      ],
+      "calendarFrom": {
         "typeName": "Date"
       },
       "nextGenerationAt": {
@@ -2857,6 +2969,13 @@
         "ref": "User",
         "required": true,
         "unique": true
+      },
+      "kind": {
+        "type": {
+          "typeName": "String"
+        },
+        "enum": ["TECHNICIAN", "INSTALLER"],
+        "default": "TECHNICIAN"
       },
       "employeeCode": {
         "type": {
@@ -3368,6 +3487,9 @@
       "rescheduledFrom": {
         "typeName": "Date"
       },
+      "slotAt": {
+        "typeName": "Date"
+      },
       "replans": [
         {
           "_id": false,
@@ -3689,6 +3811,183 @@
         },
         {
           "unique": true,
+          "background": true
+        }
+      ]
+    ],
+    "timestamps": true,
+    "versionKey": false
+  },
+  "WarrantyClaim": {
+    "collection": "warrantyclaims",
+    "fields": {
+      "number": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": false,
+        "unique": true,
+        "sparse": true
+      },
+      "poolId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "Pool",
+        "required": true
+      },
+      "customerId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "User",
+        "required": true
+      },
+      "equipmentId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "Equipment",
+        "required": false
+      },
+      "machine": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": false
+      },
+      "model": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": false
+      },
+      "serialNumber": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": false
+      },
+      "installedAt": {
+        "typeName": "Date"
+      },
+      "warrantyEndsAt": {
+        "typeName": "Date"
+      },
+      "withinWarranty": {
+        "type": {
+          "typeName": "Boolean"
+        },
+        "default": null
+      },
+      "description": {
+        "type": {
+          "typeName": "String"
+        },
+        "trim": true,
+        "required": true
+      },
+      "photos": [
+        {
+          "typeName": "String"
+        }
+      ],
+      "status": {
+        "type": {
+          "typeName": "String"
+        },
+        "enum": ["OPEN", "IN_REVIEW", "APPROVED", "REJECTED", "RESOLVED"],
+        "default": "OPEN"
+      },
+      "openedBy": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "User",
+        "required": true
+      },
+      "openedByRole": {
+        "typeName": "String"
+      },
+      "visitId": {
+        "type": {
+          "typeName": "SchemaObjectId"
+        },
+        "ref": "Visit",
+        "required": false
+      },
+      "resolution": {
+        "typeName": "String"
+      },
+      "resolvedAt": {
+        "typeName": "Date"
+      },
+      "events": [
+        {
+          "_id": false,
+          "type": {
+            "type": {
+              "typeName": "String"
+            }
+          },
+          "status": {
+            "typeName": "String"
+          },
+          "at": {
+            "typeName": "Date"
+          },
+          "by": {
+            "type": {
+              "typeName": "SchemaObjectId"
+            },
+            "ref": "User",
+            "required": false
+          },
+          "note": {
+            "typeName": "String"
+          }
+        }
+      ]
+    },
+    "indexes": [
+      [
+        {
+          "number": 1
+        },
+        {
+          "unique": true,
+          "sparse": true,
+          "background": true
+        }
+      ],
+      [
+        {
+          "status": 1,
+          "createdAt": -1
+        },
+        {
+          "background": true
+        }
+      ],
+      [
+        {
+          "poolId": 1,
+          "createdAt": -1
+        },
+        {
+          "background": true
+        }
+      ],
+      [
+        {
+          "customerId": 1,
+          "createdAt": -1
+        },
+        {
           "background": true
         }
       ]

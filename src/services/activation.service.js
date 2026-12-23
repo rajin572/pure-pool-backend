@@ -1,6 +1,19 @@
 import mongoose from 'mongoose';
-import { Contract, Pool, Plan, Schedule, Visit, Quote } from '../models/index.js';
-import { generateVisits } from './scheduling.service.js';
+import {
+  Contract,
+  Pool,
+  Plan,
+  Schedule,
+  Visit,
+  Quote,
+  Equipment,
+  StockItem,
+  TechnicianProfile,
+} from '../models/index.js';
+import { generateVisits, pickPrimaryTechnician, replaceSchedule } from './scheduling.service.js';
+import { scheduleCalendar } from '../utils/visit-calendar.js';
+import { getPolicy } from './shared/policy.js';
+import { instalmentDueDates } from './shared/instalments.js';
 import { notify, notifyOffice, audit } from './shared/activity.js';
 import { AppError } from '../errors/app-error.js';
 import { env } from '../config/env.js';
@@ -73,6 +86,21 @@ export async function activatePaidService(invoice) {
   });
   if (!c) return { activated: false, reason: 'Signed contract required' };
   const paymentAt = invoice.paidAt || new Date();
+  // First payment of a plan in instalments: the others fall due month by month from today.
+  if (
+    c.paymentPlan === 'INSTALMENTS' &&
+    c.instalments?.some((i) => i.number > 1 && !i.dueAt) &&
+    String(c.instalments[0]?.invoiceId) === String(invoice._id)
+  ) {
+    const dated = await instalmentDueDates(
+      c.instalments.map((i) => i.toObject?.() || i),
+      paymentAt,
+    );
+    await Contract.updateOne(
+      { _id: c._id, 'instalments.1.dueAt': null },
+      { $set: { instalments: dated } },
+    );
+  }
   if (invoice.kind === 'INSTALLATION') {
     const termStart = c.startsAt || paymentAt;
     const termEnd = c.endsAt || yearLater(termStart);
@@ -108,21 +136,42 @@ export async function activatePaidService(invoice) {
     );
     if (pool && !c.paymentConfirmedAt) {
       const job = await createInstallationJob(c, pool);
+      // Client 23 Dec 2026: as soon as the plan is paid, every maintenance visit of the term is
+      // booked too (from the day after the installation), so the customer sees all the dates.
+      // Without an installation date nothing is booked yet: the visits are booked when the office
+      // sets the installation (never visits to a pool that is not installed).
+      const from = job?.scheduledAt;
+      let booked = { schedule: 'WAITING_FOR_INSTALLATION_DATE' };
+      if (from && from < termEnd) {
+        try {
+          booked = await scheduleMaintenance(c.id, from, termEnd);
+        } catch (error) {
+          booked = { schedule: 'MANUAL_RETRY_REQUIRED' };
+          await officeAlert(pool, 'Maintenance visits not booked', error.message);
+        }
+      }
       await officeAlert(
         pool,
         job ? 'Installation paid — job created' : 'Installation paid — scheduling required',
         job
-          ? `Installation for ${pool.name} is booked on ${job.scheduledAt.toISOString()}; a technician is assigned automatically. The maintenance term runs from ${termStart.toISOString().slice(0, 10)}; visits start after installation.`
-          : `Schedule the installation job for ${pool.name}. The maintenance term runs from ${termStart.toISOString().slice(0, 10)}; visits start after installation.`,
+          ? `Installation for ${pool.name} is booked on ${job.scheduledAt.toISOString()}; an installer is assigned automatically. The maintenance term runs from ${termStart.toISOString().slice(0, 10)}; ${booked.created ?? 0} maintenance visits are booked from the day after the installation.`
+          : `Schedule the installation job for ${pool.name}. The maintenance term runs from ${termStart.toISOString().slice(0, 10)}; the maintenance visits are booked from the day after the installation as soon as it is scheduled.`,
       );
       await notify(
         c.customerId,
         'INSTALLATION_PAYMENT',
         'Installation payment confirmed',
-        job ? 'Your installation has been booked' : 'Your installation can now be scheduled',
+        job
+          ? 'Your installation and your maintenance visits have been booked'
+          : 'We will book your installation and your maintenance visits shortly',
         'Contract',
         c.id,
       );
+      try {
+        await listPlanMachines(c, pool);
+      } catch (error) {
+        await officeAlert(pool, 'Machines not listed', error.message);
+      }
       // The sale is complete: its equipment (ozone generator, pH pump) leaves the stock. Last, so a
       // stock problem can never stop the installation job or the notices; the office is told instead.
       try {
@@ -190,6 +239,41 @@ export async function activatePaidService(invoice) {
   return { activated: true, phase: 'RENEWAL_ACTIVE' };
 }
 
+// The machines sold with the plan (ozone generator, pH pump) are listed on the pool when it is paid;
+// the installer completes the model and serial number, and the warranty starts at installation.
+async function listPlanMachines(contract, pool) {
+  if (!contract.planId || (await Equipment.exists({ contractId: contract._id }))) return 0;
+  const plan = await Plan.findById(contract.planId).select('+equipment');
+  const lines = (plan?.equipment || []).filter((e) => e.stockItemId && e.quantity > 0);
+  if (!lines.length) return 0;
+  const items = await StockItem.find({ _id: { $in: lines.map((e) => e.stockItemId) } }).select(
+    'name',
+  );
+  const docs = [];
+  for (const line of lines) {
+    const item = items.find((i) => String(i._id) === String(line.stockItemId));
+    if (!item) continue;
+    for (let n = 0; n < Math.min(20, Math.floor(line.quantity)); n++)
+      docs.push({
+        poolId: pool._id,
+        contractId: contract._id,
+        stockItemId: item._id,
+        type: item.name,
+        status: 'ACTIVE',
+      });
+  }
+  if (docs.length) await Equipment.insertMany(docs);
+  return docs.length;
+}
+
+export async function warrantyEndFrom(installedAt) {
+  const { years } = await getPolicy('warrantyPolicy');
+  if (!(years > 0)) return undefined;
+  const end = new Date(installedAt);
+  end.setUTCFullYear(end.getUTCFullYear() + Number(years));
+  return end;
+}
+
 // Weekday used when the customer never chose one: the installation weekday (Mon-Fri).
 function fallbackWeekday(date) {
   const iso = localDateISO(date, env.timezone);
@@ -202,19 +286,34 @@ export async function scheduleMaintenance(contractId, start, end) {
   const c = await Contract.findById(contractId);
   const pool = await Pool.findById(c?.poolId);
   if (!c || !pool) throw new AppError(404, 'Contract/pool unavailable');
-  let schedule = await Schedule.findOne({ poolId: pool.id, contractId: c.id });
+  let schedule = await Schedule.findOne({ poolId: pool.id, contractId: c.id, active: true });
   if (!schedule) {
     const plan = c.planId ? await Plan.findById(c.planId) : null;
-    // Same technician who installed the pool keeps it ("same technician, same day each week").
-    const installer = c.installationVisitId
-      ? (await Visit.findById(c.installationVisitId).select('technicianId'))?.technicianId
-      : null;
-    if (plan && plan.visitFrequency !== 'CUSTOM') {
+    const calendar = plan ? scheduleCalendar(plan.visitCalendar) : null;
+    if (plan && !calendar && (plan.visitCalendar || []).some((r) => r?.visits > 0))
+      await officeAlert(
+        pool,
+        'Visit calendar not used',
+        `The visit calendar of plan ${plan.name} has a period without its months; visits for ${pool.name} follow the plan's ${plan.visitFrequency.toLowerCase()} frequency instead. Set the months in Prices and services > Plans > Terms and costs.`,
+      );
+    if (plan && (calendar || plan.visitFrequency !== 'CUSTOM')) {
       const weekDay =
         pool.preferredVisitWeekDay !== undefined && pool.preferredVisitWeekDay !== null
           ? pool.preferredVisitWeekDay
           : fallbackWeekday(start);
-      const technicianId = pool.primaryTechnicianId || installer || undefined;
+      const startTime = pool.preferredVisitTime || '09:00';
+      // "Same technician, same day each week": the pool's technician, else the one who installed
+      // it when that was a technician (not an installer), else the best fit for that day and hour.
+      let technicianId = pool.primaryTechnicianId;
+      if (!technicianId && c.installationVisitId) {
+        const done = await Visit.findById(c.installationVisitId).select('technicianId');
+        const profile = done?.technicianId
+          ? await TechnicianProfile.findOne({ userId: done.technicianId }).select('kind')
+          : null;
+        if (profile && profile.kind !== 'INSTALLER') technicianId = done.technicianId;
+      }
+      if (!technicianId) technicianId = await pickPrimaryTechnician(pool, weekDay, startTime);
+      technicianId = technicianId || undefined;
       // First maintenance visit is never on the installation day itself.
       const firstDay = localToUtc(
         addCalendarDays(localDateISO(start, env.timezone), 1),
@@ -227,12 +326,13 @@ export async function scheduleMaintenance(contractId, start, end) {
           contractId: c.id,
           planId: plan.id,
           technicianId,
-          frequency: plan.visitFrequency,
-          startTime: pool.preferredVisitTime || '09:00',
+          frequency: plan.visitFrequency === 'CUSTOM' ? 'WEEKLY' : plan.visitFrequency,
+          startTime,
           weekDay,
           startDate: firstDay,
           endDate: end,
           serviceMinutes: 60,
+          ...(calendar ? { calendar, calendarFrom: firstDay } : {}),
         });
       } catch (error) {
         if (error.code !== 11000) throw error;
@@ -268,6 +368,60 @@ export async function scheduleMaintenance(contractId, start, end) {
   );
   return { schedule: 'MANUAL_SETUP_REQUIRED' };
 }
+/**
+ * The installation job was booked, moved or replanned before it was done: the maintenance visits
+ * booked at payment start again the day after it. Never fails the change of the job itself.
+ */
+export async function alignMaintenanceToInstallation(visit) {
+  if (visit?.type !== 'INSTALLATION' || !visit.contractId || !visit.scheduledAt) return null;
+  if (['CANCELLED', 'MISSED'].includes(visit.status)) return null;
+  const c = await Contract.findById(visit.contractId);
+  if (!c || c.status !== 'ACTIVE' || !c.paymentConfirmedAt || c.installationCompletedAt)
+    return null;
+  const current = await Schedule.findOne({ contractId: c._id, active: true });
+  if (!current) {
+    // Paid without an installation date: the visits are booked now, from the day after it.
+    if (!c.endsAt || new Date(visit.scheduledAt) >= c.endsAt) return null;
+    try {
+      return await scheduleMaintenance(c.id, new Date(visit.scheduledAt), c.endsAt);
+    } catch (error) {
+      await officeAlert({ _id: visit.poolId }, 'Maintenance visits not booked', error.message);
+      return null;
+    }
+  }
+  const firstDay = localToUtc(
+    addCalendarDays(localDateISO(new Date(visit.scheduledAt), env.timezone), 1),
+    '00:00',
+    env.timezone,
+  );
+  const base = current.calendar?.length ? current.calendarFrom : current.startDate;
+  if (base && new Date(base).getTime() === firstDay.getTime()) return null;
+  try {
+    const moved = await replaceSchedule(
+      current,
+      current.calendar?.length ? { calendarFrom: firstDay } : { startDate: firstDay },
+      'Installation date changed',
+      { cancelAll: true },
+    );
+    await notify(
+      c.customerId,
+      'VISIT_RESCHEDULED',
+      'Maintenance visits updated',
+      `Your maintenance visits now start on ${localDateISO(firstDay, env.timezone)}, the day after the installation`,
+      'Contract',
+      c.id,
+    );
+    return moved;
+  } catch (error) {
+    await officeAlert(
+      { _id: visit.poolId },
+      'Maintenance visits not moved',
+      `The installation date changed but the maintenance visits could not follow (${error.message}). Move them by hand.`,
+    );
+    return null;
+  }
+}
+
 /** Physical installation completion is a technician action after evidence/report submission. Idempotent. */
 export async function completeInstallation(visit, actor) {
   if (visit.type !== 'INSTALLATION') throw new AppError(409, 'Not an installation visit');
@@ -282,6 +436,18 @@ export async function completeInstallation(visit, actor) {
   }).sort('-createdAt');
   if (!c || String(visit.contractId) !== String(c.id))
     throw new AppError(409, 'Paid installation contract linked to this visit required');
+  // Installed later than booked: the maintenance visits start the day after the real installation.
+  if (
+    !c.installationCompletedAt &&
+    localDateISO(new Date(), env.timezone) > localDateISO(visit.scheduledAt, env.timezone)
+  )
+    await alignMaintenanceToInstallation({
+      type: 'INSTALLATION',
+      contractId: visit.contractId,
+      poolId: visit.poolId,
+      status: visit.status,
+      scheduledAt: new Date(),
+    });
   let completed;
   await mongoose.connection.transaction(async (session) => {
     const term = await Contract.findById(c.id).session(session);
@@ -325,6 +491,31 @@ export async function completeInstallation(visit, actor) {
       );
     }
   });
+  // The machines sold with the plan are installed now: their warranty starts today.
+  if (!completed.alreadyCompleted) {
+    const warrantyEndsAt = await warrantyEndFrom(completed.now);
+    await Equipment.updateMany(
+      { contractId: c._id, installedAt: null },
+      {
+        $set: {
+          installedAt: completed.now,
+          addedByVisitId: visit._id,
+          ...(warrantyEndsAt ? { warrantyEndsAt } : {}),
+        },
+      },
+    );
+    const missing = await Equipment.countDocuments({
+      contractId: c._id,
+      status: 'ACTIVE',
+      $or: [{ model: { $in: [null, ''] } }, { serialNumber: { $in: [null, ''] } }],
+    });
+    if (missing)
+      await officeAlert(
+        { _id: visit.poolId },
+        'Machine details missing',
+        `${missing} machine(s) installed without model or serial number. Add them on the pool's equipment so warranty claims can be checked.`,
+      );
+  }
   const { now, termStart, end, alreadyCompleted } = completed;
   // Visits run from installation (or a later contract start) until the contract end.
   const visitsFrom = new Date(Math.max(now.getTime(), termStart.getTime()));

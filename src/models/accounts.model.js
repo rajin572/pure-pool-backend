@@ -50,6 +50,9 @@ export const Signup = create('Signup', {
 
 export const TechnicianProfile = create('TechnicianProfile', {
   userId: { ...ref('User', true), unique: true },
+  // Client 23 Dec 2026: installers (installation jobs, installation photos and machines) have their
+  // own accounts, separate from the technicians who do the regular visits.
+  kind: state(['TECHNICIAN', 'INSTALLER'], 'TECHNICIAN'),
   employeeCode: { ...str(), unique: true, sparse: true },
   jobTitle: str(),
   specialties: [String],

@@ -29,7 +29,7 @@ import {
 import { audit, notify, notifyOffice } from './shared/activity.js';
 import { localDayBounds, localToUtc, localDateISO, addCalendarDays } from '../utils/time.js';
 import { env } from '../config/env.js';
-import { completeInstallation } from './activation.service.js';
+import { completeInstallation, alignMaintenanceToInstallation } from './activation.service.js';
 import { getPolicy } from './shared/policy.js';
 import { waterRanges, evaluateReadings, readingKey } from './shared/water.js';
 import { applyExtraVisitAllowance } from './billing.service.js';
@@ -249,6 +249,8 @@ export const createVisit = async (context) => {
       v._id,
     );
   await audit(context.user, 'VISIT_CREATE', 'Visit', v.id);
+  // The maintenance visits booked at payment start the day after the installation.
+  if (type === 'INSTALLATION') await alignMaintenanceToInstallation(v);
   return { data: { ...(await Visit.findById(v.id)).toObject(), assignment }, created: true };
 };
 
@@ -376,6 +378,8 @@ export const replanVisit = async (context) => {
   const fresh = await Visit.findById(v.id);
   const timeText = localTime(fresh.scheduledAt);
   if (String(before.scheduledAt) !== String(fresh.scheduledAt))
+    await alignMaintenanceToInstallation(fresh);
+  if (String(before.scheduledAt) !== String(fresh.scheduledAt))
     await notify(
       v.customerId,
       'VISIT_RESCHEDULED',
@@ -474,6 +478,7 @@ export const rescheduleVisit = async (context) => {
     { scheduledAt: before },
     { scheduledAt: when, warning },
   );
+  await alignMaintenanceToInstallation(v);
   return { data: v, meta: { warning } };
 };
 
@@ -622,6 +627,7 @@ export const technicianSuggestions = async (context) => {
     rows.push({
       technicianId: profile.userId._id,
       profileId: profile._id,
+      kind: profile.kind || 'TECHNICIAN',
       name: profile.userId.name,
       avatarUrl: profile.userId.avatarUrl,
       area: profile.area,

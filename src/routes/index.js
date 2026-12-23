@@ -11,6 +11,7 @@ import customersRoutes, { publicRoutes as customersPublicRoutes } from './custom
 import poolsRoutes from './pools.routes.js';
 import requestsRoutes from './requests.routes.js';
 import visitsRoutes from './visits.routes.js';
+import warrantyRoutes from './warranty.routes.js';
 const router = Router();
 router.use(authPublicRoutes);
 router.use(customersPublicRoutes);
@@ -27,4 +28,5 @@ router.use(customersRoutes);
 router.use(poolsRoutes);
 router.use(requestsRoutes);
 router.use(visitsRoutes);
+router.use(warrantyRoutes);
 export default router;

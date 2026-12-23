@@ -87,6 +87,11 @@ export const POLICY_DEFAULTS = {
   // Prices and services > Costs: the lowest margin the office wants to keep. The "maximum
   // discount" of a product is the discount that brings it down to this margin.
   costPolicy: { minMarginPercent: 30 },
+  // Warranty of the machines sold with a plan, from the installation day (client 23 Dec 2026).
+  warrantyPolicy: { years: 3 },
+  // A plan paid in instalments (client 23 Dec 2026): 50 % when signing, then the rest in equal
+  // monthly payments (6 payments in all). Each later payment is invoiced a few days before it is due.
+  instalmentPolicy: { count: 6, firstPercent: 50, intervalMonths: 1, issueDaysBefore: 7 },
 };
 
 const money = z.number().finite().nonnegative();
@@ -186,6 +191,15 @@ const VALIDATORS = {
     .object({ ordinaryVisitEUR: money.optional(), emergencyInHoursEUR: money.optional() })
     .strict(),
   costPolicy: z.object({ minMarginPercent: z.number().min(0).max(95).optional() }).strict(),
+  warrantyPolicy: z.object({ years: z.number().min(0).max(30).optional() }).strict(),
+  instalmentPolicy: z
+    .object({
+      count: z.number().int().min(2).max(24).optional(),
+      firstPercent: z.number().gt(0).lt(100).optional(),
+      intervalMonths: z.number().int().min(1).max(12).optional(),
+      issueDaysBefore: z.number().int().min(0).max(60).optional(),
+    })
+    .strict(),
 };
 
 export const COMMERCIAL_POLICY_KEYS = [
@@ -196,6 +210,8 @@ export const COMMERCIAL_POLICY_KEYS = [
   'companyProfile',
   'visitTariffs',
   'costPolicy',
+  'warrantyPolicy',
+  'instalmentPolicy',
 ];
 
 export function validatePolicyValue(key, value) {

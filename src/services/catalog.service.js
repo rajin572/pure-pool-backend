@@ -1,5 +1,6 @@
 import { CatalogItem, Plan, VisitReport, Equipment, StockItem } from '../models/index.js';
 import { pick } from '../utils/object.js';
+import { scheduleCalendar } from '../utils/visit-calendar.js';
 import { AppError } from '../errors/app-error.js';
 import { isOffice } from '../config/roles.js';
 import { queryPage } from '../utils/pagination.js';
@@ -153,6 +154,7 @@ const PLAN_FIELDS = [
   'name',
   'description',
   'annualPrice',
+  'instalmentPrice',
   'visitFrequency',
   'visitsPerYear',
   'priorityResponse',
@@ -165,6 +167,17 @@ const PLAN_FIELDS = [
   'costPrice',
   'equipment',
 ];
+
+// Each period with visits needs its months (or month names in its label), and no month may be in
+// two periods: the visits are booked from this calendar when the plan is paid.
+function checkCalendar(visitCalendar) {
+  if (!visitCalendar?.some((r) => r.visits > 0)) return;
+  if (!scheduleCalendar(visitCalendar))
+    throw new AppError(
+      422,
+      'Visit calendar: give every period its months, and do not put a month in two periods',
+    );
+}
 
 async function checkEquipment(equipment) {
   const ids = (equipment || []).map((e) => e.stockItemId);
@@ -179,6 +192,7 @@ async function checkEquipment(equipment) {
 }
 
 export const createPlan = async (context) => {
+  checkCalendar(context.body.visitCalendar);
   await checkEquipment(context.body.equipment);
   const plan = await Plan.create({
     code:
@@ -196,6 +210,7 @@ export const createPlan = async (context) => {
 export const updatePlan = async (context) => {
   const p = await Plan.findById(context.params.id).select('+costPrice +equipment');
   if (!p) throw new AppError(404, 'Plan not found');
+  checkCalendar(context.body.visitCalendar);
   await checkEquipment(context.body.equipment);
   const before = p.toObject();
   Object.assign(p, pick(context.body, PLAN_FIELDS));

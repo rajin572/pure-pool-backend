@@ -41,9 +41,19 @@ app.use(
   '/api/v1/quote-links',
   rateLimit({ windowMs: 15 * 60000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false }),
 );
+// Credential endpoints only (sign-in, sign-up, password reset, codes, change password). The
+// signed-in user's own profile (/auth/me), logout and token refresh are read on every page of the
+// apps and must not run out (all customers of the website can share one server IP).
+const AUTH_UNLIMITED = /^\/(me(\/.*)?|logout|refresh)$/;
 app.use(
   '/api/v1/auth',
-  rateLimit({ windowMs: 15 * 60000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false }),
+  rateLimit({
+    windowMs: 15 * 60000,
+    limit: 40,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    skip: (req) => req.method === 'GET' || AUTH_UNLIMITED.test(req.path),
+  }),
 );
 app.use(
   '/api/v1/conversations',

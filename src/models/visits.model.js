@@ -13,6 +13,10 @@ export const Schedule = create(
     serviceMinutes: { type: Number, default: 60 },
     startDate: Date,
     endDate: Date,
+    // The plan's visit calendar (copied when the schedule is made): visits per period, spread
+    // evenly from `calendarFrom` (the day after installation) to the end of the term.
+    calendar: [{ _id: false, fromMonth: Number, toMonth: Number, visits: Number }],
+    calendarFrom: Date,
     nextGenerationAt: Date,
     active: { type: Boolean, default: true },
   },
@@ -94,6 +98,9 @@ export const Visit = create(
     cancelledAt: Date,
     cancelledFromStatus: String,
     rescheduledFrom: Date,
+    // The schedule slot this visit was generated for; it never changes, so a moved visit's old
+    // slot is not generated again.
+    slotAt: Date,
     // "Could not go ahead": each time the office moves the visit to another technician or time.
     replans: [
       {

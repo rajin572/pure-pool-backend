@@ -31,7 +31,8 @@ import {
   totals,
 } from './shared/documents.js';
 import { SERVICE_TERMS_VERSION, serviceTermsPage, termsFor } from './shared/service-terms.js';
-import { assignVisit } from './scheduling.service.js';
+import { assignVisit, realignScheduleToTerm } from './scheduling.service.js';
+import { instalmentSplit } from './shared/instalments.js';
 
 const DAY = 86400000;
 const OPEN_QUOTE = ['TO_PRICE', 'DRAFT', 'SENT'];
@@ -135,7 +136,11 @@ export const quoteDetails = async (context) => {
   const terms = q.termsVersion
     ? { version: q.termsVersion, clauses: termsFor(q.termsVersion, quoteTerms(q, q.planId).plan) }
     : null;
-  return { data: { ...quoteView(q, context.user), technician, terms } };
+  // Whether the quote's invoice is paid, so the customer page stops asking to pay it.
+  const invoice = q.invoiceId
+    ? await Invoice.findById(q.invoiceId).select('number status total dueAt paidAt').lean()
+    : null;
+  return { data: { ...quoteView(q, context.user), technician, terms, invoice } };
 };
 
 // Technician "Request a quote" (or office creating any quote). Prices are set by the office.
@@ -268,6 +273,13 @@ export const priceQuote = async (context) => {
   if (context.body.preferredStartTime !== undefined)
     q.preferredStartTime = context.body.preferredStartTime;
   if (context.body.planId) q.planId = context.body.planId;
+  // Paid at once or in instalments (client 23 Dec 2026); only a plan (installation) quote may be split.
+  const paymentPlan = context.body.paymentPlan ?? q.paymentPlan ?? 'SINGLE';
+  if (paymentPlan === 'INSTALMENTS' && q.kind !== 'INSTALLATION')
+    throw new AppError(422, 'Only a plan quote can be paid in instalments');
+  q.paymentPlan = paymentPlan;
+  q.instalments =
+    paymentPlan === 'INSTALMENTS' && q.total > 0 ? await instalmentSplit(q.total, q.subtotal) : [];
   if (context.body.title) q.title = context.body.title;
   q.message = context.body.message ?? q.message;
   q.status = 'DRAFT';
@@ -599,6 +611,8 @@ export const respondQuote = async (context) => {
         taxAmount: q.taxAmount,
         total: q.total,
         currency: q.currency,
+        paymentPlan: q.paymentPlan,
+        instalments: (q.instalments || []).map((i) => i.toObject?.() || i),
         validUntil: q.validUntil,
         acceptedAt: q.acceptedAt,
         ...(q.termsVersion && context.body.termsAccepted
@@ -666,6 +680,14 @@ export const respondQuote = async (context) => {
                 : null,
             },
             billingCycle: 'ONE_TIME',
+            paymentPlan: q.paymentPlan || 'SINGLE',
+            instalments:
+              q.paymentPlan === 'INSTALMENTS'
+                ? (q.instalments || []).map((i) => {
+                    const o = i.toObject?.() || i;
+                    return { number: o.number, percent: o.percent, amount: o.amount, net: o.net };
+                  })
+                : [],
           },
         },
         { upsert: true, new: true },
@@ -775,13 +797,18 @@ export const updateContract = async (context) => {
   for (const k of ['notes', 'signerTitle', 'expectedSignerName', 'visitsIncluded'])
     if (b[k] !== undefined) c[k] = b[k];
   await c.save();
-  if (c.status === 'ACTIVE' && (b.startsAt || b.endsAt))
+  let visits = null;
+  if (c.status === 'ACTIVE' && (b.startsAt || b.endsAt)) {
     await Pool.updateOne(
       { _id: c.poolId },
       { $set: { maintenanceStartAt: c.startsAt, maintenanceEndAt: c.endsAt } },
     );
+    // The visits booked at payment follow the new term.
+    const moved = await realignScheduleToTerm(c);
+    if (moved) visits = { cancelled: moved.cancelled, created: moved.created };
+  }
   await audit(context.user, 'CONTRACT_UPDATE', 'Contract', c.id, before, c.toObject());
-  return { data: c };
+  return { data: c, meta: visits ? { visits } : undefined };
 };
 
 // Sent quote page "Send a reminder".
@@ -910,7 +937,8 @@ export const contracts = async (context) => {
     .limit(200)
     .populate('customerId', 'name')
     .populate('poolId', 'name')
-    .populate('planId', 'name annualPrice visitsPerYear');
+    .populate('planId', 'name annualPrice visitsPerYear')
+    .populate('instalments.invoiceId', 'number status total dueAt paidAt');
   const scope = isOffice(context.user) ? {} : { customerId: context.user._id };
   const [active, endingSoon, expired] = await Promise.all([
     Contract.countDocuments({
@@ -934,13 +962,16 @@ export const contractDetails = async (context) => {
     { path: 'poolId', select: 'name' },
     { path: 'planId' },
     { path: 'invoiceId', select: 'number status total dueAt' },
+    { path: 'instalments.invoiceId', select: 'number status total dueAt paidAt' },
   ]);
   const { endingSoonDays } = await getPolicy('contractDefaults');
   return { data: contractView(c, endingSoonDays) };
 };
 
 async function issueContractInvoice(c, actor) {
-  let invoice = await Invoice.findOne({ contractId: c.id });
+  let invoice = c.invoiceId
+    ? await Invoice.findById(c.invoiceId)
+    : await Invoice.findOne({ contractId: c.id, kind: { $in: ['INSTALLATION', 'RENEWAL'] } });
   if (invoice) return invoice;
   const q = c.quoteId ? await Quote.findById(c.quoteId) : null;
   if (!q && c.kind === 'INSTALLATION' && !c.lockedPrice)
@@ -952,6 +983,53 @@ async function issueContractInvoice(c, actor) {
   const gross = c.lockedPrice;
   const net = q ? q.subtotal : Math.round((gross / (1 + rate / 100)) * 100) / 100;
   const tax = q ? q.taxAmount : Math.round((gross - net) * 100) / 100;
+  const what =
+    c.kind === 'RENEWAL'
+      ? `Annual maintenance renewal${plan ? ` — ${plan.name} plan` : ''}`
+      : `Installation and first-year maintenance${plan ? ` — ${plan.name} plan` : ''}`;
+  // In instalments: the first payment now; the others are invoiced month by month.
+  const first = c.paymentPlan === 'INSTALMENTS' ? c.instalments?.[0] : null;
+  if (first) {
+    const count = c.instalments.length;
+    invoice = await Invoice.create({
+      number: await nextNumber('INV'),
+      customerId: c.customerId,
+      poolId: c.poolId,
+      contractId: c.id,
+      quoteId: q?.id,
+      kind: c.kind === 'RENEWAL' ? 'RENEWAL' : 'INSTALLATION',
+      status: 'ISSUED',
+      lineItems: [
+        {
+          description: `${what} — payment 1 of ${count} (${first.percent} %)`,
+          details: `Total ${eur(gross, c.currency)} in ${count} payments`,
+          quantity: 1,
+          unitPrice: first.net,
+          total: first.net,
+        },
+      ],
+      subtotal: first.net,
+      taxAmount: Math.round((first.amount - first.net) * 100) / 100,
+      total: first.amount,
+      currency: c.currency,
+      issuedAt: new Date(),
+      dueAt: new Date(Date.now() + dueDays * DAY),
+      billingCycle: 'MONTHLY',
+      installment: 'DEPOSIT',
+      instalmentNumber: 1,
+      instalmentCount: count,
+      events: [{ type: 'ISSUED', at: new Date(), by: actor?._id }],
+    });
+    c.instalments[0].invoiceId = invoice.id;
+    c.instalments[0].issuedAt = invoice.issuedAt;
+    c.invoiceId = invoice.id;
+    await c.save();
+    if (q) {
+      q.invoiceId = invoice.id;
+      await q.save();
+    }
+    return invoice;
+  }
   invoice = await Invoice.create({
     number: await nextNumber('INV'),
     customerId: c.customerId,
@@ -973,10 +1051,7 @@ async function issueContractInvoice(c, actor) {
         }))
       : [
           {
-            description:
-              c.kind === 'RENEWAL'
-                ? `Annual maintenance renewal${plan ? ` — ${plan.name} plan` : ''}`
-                : `Installation and first-year maintenance${plan ? ` — ${plan.name} plan` : ''}`,
+            description: what,
             quantity: 1,
             unitPrice: net,
             total: net,
@@ -1063,16 +1138,32 @@ export const createContract = async (context) => {
     await Contract.exists({ poolId: pool._id, status: { $in: ['AWAITING_SIGNATURE', 'SIGNED'] } })
   )
     throw new AppError(409, 'This pool already has a contract waiting for signature or payment');
+  const paymentPlan = b.paymentPlan || 'SINGLE';
+  // The plan prices are net of VAT; the contract keeps the yearly value with VAT.
+  const listPrice =
+    paymentPlan === 'INSTALMENTS' && plan.instalmentPrice > 0
+      ? plan.instalmentPrice
+      : plan.annualPrice;
+  const gross =
+    b.annualValue ?? Math.round(listPrice * (1 + (plan.taxRate ?? 21) / 100) * 100) / 100;
   const c = await Contract.create({
     number: await nextNumber('CT'),
     customerId: b.customerId,
     poolId: pool._id,
     planId: plan._id,
+    paymentPlan,
+    instalments:
+      paymentPlan === 'INSTALMENTS'
+        ? await instalmentSplit(
+            gross,
+            Math.round((gross / (1 + (plan.taxRate ?? 21) / 100)) * 100) / 100,
+          )
+        : [],
     kind:
       b.kind ||
       (pool.maintenanceActive || pool.installationCompletedAt ? 'RENEWAL' : 'INSTALLATION'),
     status: 'AWAITING_SIGNATURE',
-    lockedPrice: b.annualValue ?? plan.annualPrice,
+    lockedPrice: gross,
     currency: plan.currency,
     visitsIncluded: b.visitsIncluded ?? plan.visitsPerYear,
     startsAt,
@@ -1111,21 +1202,33 @@ export const createRenewal = async (context) => {
     })
   )
     throw new AppError(409, 'A renewal already exists for this contract');
+  // Second year: the customer may pick any plan (client 23 Dec 2026), paid at once or in instalments.
+  const planId = context.body.planId || old.planId;
+  const plan = planId ? await Plan.findById(planId) : null;
+  if (context.body.planId && !plan) throw new AppError(422, 'Plan not found');
+  const paymentPlan = context.body.paymentPlan || 'SINGLE';
+  const rate = plan?.taxRate ?? 21;
+  const total = context.body.total;
   const c = await Contract.create({
     number: await nextNumber('CT'),
     customerId: old.customerId,
     poolId: old.poolId,
-    planId: context.body.planId || old.planId,
+    planId,
+    paymentPlan,
+    instalments:
+      paymentPlan === 'INSTALMENTS'
+        ? await instalmentSplit(total, Math.round((total / (1 + rate / 100)) * 100) / 100)
+        : [],
     kind: 'RENEWAL',
     status: 'AWAITING_SIGNATURE',
-    lockedPrice: context.body.total,
+    lockedPrice: total,
     currency: old.currency,
     termsSnapshot: {
       previousContractId: old.id,
       manualRenewal: true,
       terms: context.body.terms,
     },
-    visitsIncluded: context.body.visitsIncluded,
+    visitsIncluded: context.body.visitsIncluded ?? plan?.visitsPerYear,
     billingCycle: 'ANNUAL',
     createdBy: context.user._id,
   });
@@ -1139,6 +1242,26 @@ export const createRenewal = async (context) => {
   );
   return { data: c, created: true };
 };
+
+/** "Pago fraccionado": the payments the customer accepts with a quote in instalments. */
+function instalmentRows(q) {
+  if (q.paymentPlan !== 'INSTALMENTS' || !q.instalments?.length) return [];
+  const [first, ...rest] = q.instalments;
+  const monthly = rest.length && rest.every((i) => i.amount === rest[0].amount);
+  return [
+    { label: 'Pago fraccionado', value: `${q.instalments.length} pagos` },
+    { label: `1.er pago (${first.percent} %)`, value: printAmount(first.amount, q.currency) },
+    monthly
+      ? {
+          label: `${rest.length} pagos mensuales`,
+          value: `${printAmount(rest[0].amount, q.currency)} c/u`,
+        }
+      : {
+          label: `${rest.length} pagos mensuales`,
+          value: rest.map((i) => printAmount(i.amount, q.currency)).join(' + '),
+        },
+  ];
+}
 
 /* ---------------------------- plan terms ---------------------------- */
 
@@ -1203,7 +1326,7 @@ async function buildQuotePdf(q) {
       },
       await parties(company, q),
       itemsTable(q.items, q),
-      totals(q),
+      totals(q, instalmentRows(q)),
       ...(notes.length
         ? [
             { type: 'heading', text: 'Condiciones / observaciones' },
@@ -1299,6 +1422,13 @@ export const sharedQuoteDetails = async (context) => {
       taxAmount: q.taxAmount,
       total: q.total,
       currency: q.currency,
+      paymentPlan: q.paymentPlan || 'SINGLE',
+      instalments: (q.instalments || []).map((i) => ({
+        number: i.number,
+        percent: i.percent,
+        amount: i.amount,
+        net: i.net,
+      })),
       message: q.message === AUTO_QUOTE_MESSAGE ? undefined : q.message,
       sentAt: q.sentAt,
       validUntil: q.validUntil,

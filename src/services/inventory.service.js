@@ -234,7 +234,7 @@ export const costSummary = async (context) => {
     .select('kind contractId lineItems subtotal')
     .lean();
   const contractIds = invoices
-    .filter((i) => ['INSTALLATION', 'RENEWAL'].includes(i.kind) && i.contractId)
+    .filter((i) => ['INSTALLATION', 'RENEWAL', 'INSTALMENT'].includes(i.kind) && i.contractId)
     .map((i) => i.contractId);
   const contracts = await Contract.find({ _id: { $in: contractIds } })
     .select('planId')
@@ -259,7 +259,9 @@ export const costSummary = async (context) => {
   for (const inv of invoices) {
     // Only the plan's own invoices are plan sales; an extra visit or chemicals billed on the same
     // contract are counted by their lines below. Equipment leaves stock once, with the installation.
-    const isPlanSale = ['INSTALLATION', 'RENEWAL'].includes(inv.kind);
+    // A later payment of a plan in instalments is revenue of that sale: no new unit, no new cost.
+    const laterPayment = inv.kind === 'INSTALMENT';
+    const isPlanSale = laterPayment || ['INSTALLATION', 'RENEWAL'].includes(inv.kind);
     const planId = isPlanSale && inv.contractId && planOf.get(String(inv.contractId));
     if (planId && planById.has(planId)) {
       const plan = planById.get(planId);
@@ -273,9 +275,9 @@ export const costSummary = async (context) => {
         `PLAN:${planId}`,
         plan.name,
         'PLAN',
-        1,
+        laterPayment ? 0 : 1,
         inv.subtotal || 0,
-        (plan.costPrice || 0) + equipment,
+        laterPayment ? 0 : (plan.costPrice || 0) + equipment,
       );
       continue;
     }
